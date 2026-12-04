@@ -304,6 +304,27 @@ def evaluate_action(action: str, target: str, context: Optional[dict] = None, lo
                 requires_approval=True,
                 risk_level="MEDIUM"
             )
+        if context.get("is_false_positive_protected"):
+            return PolicyDecision(
+                allowed=False,
+                action=action,
+                target=cleaned_user,
+                reason="Từ chối (ANTI-LOCKOUT GUARD): Phiên quản trị hợp lệ đang được bảo vệ chống chặn nhầm, không tự động ngắt phiên/khóa tài khoản.",
+                requires_approval=True,
+                risk_level="LOW"
+            )
+        src_ip = context.get("src_ip")
+        if src_ip:
+            prot, prot_msg = is_protected_ip(src_ip)
+            if prot:
+                return PolicyDecision(
+                    allowed=False,
+                    action=action,
+                    target=cleaned_user,
+                    reason=f"TỪ CHỐI BẢO MẬT: Phiên gắn với IP quản trị được bảo vệ ({src_ip} - {prot_msg}). Không tự động ngắt phiên/khóa tài khoản để tránh khóa nhầm quản trị viên.",
+                    requires_approval=True,
+                    risk_level="CRITICAL"
+                )
         return PolicyDecision(
             allowed=True,
             action=action,

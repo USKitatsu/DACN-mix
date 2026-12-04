@@ -9,15 +9,17 @@
 ### 1.1. Đang làm đến đâu rồi
 Tuần 6 đã hoàn thành xuất sắc mục tiêu quan trọng nhất theo đúng chỉ dẫn của Giảng viên: **Chuyển toàn bộ việc kiểm thử từ mô phỏng sang thực chiến 100% bằng tay trên hệ thống 3 máy ảo thật** (Kali `192.168.56.10` ➔ Ubuntu Server/Wazuh `192.168.56.101` ➔ Windows Agent `192.168.56.1`), không sử dụng script giả lập.
 
-Hệ thống đã kiểm chứng thành công trọn vẹn 3 kịch bản thực tế:
+Hệ thống đã chạy 3 kịch bản thực tế trên máy ảo:
 1. **Kịch bản 1 — Tấn công nhiều bước thật (Multi-step Kill-Chain):**
    - Từ Kali: Dò mật khẩu chậm 4 lần (né ngưỡng 8 lần của Wazuh) ➔ Đăng nhập SSH thành công vào `admin_duytien` ➔ Gõ `sudo su -` leo quyền root.
-   - **Kết quả thực tế:** Dù log `sudo` không chứa IP nguồn, Agent Tầng 1 đã tự động truy vết ngược ra IP Kali, chèn lệnh chặn UFW và **ngắt ngay lập tức phiên SSH đang chiếm root** (`Connection closed by remote host`).
-2. **Kịch bản 2 — Chống chặn nhầm Admin & Ngưỡng an toàn (Anti-Lockout & Boundary Guard):**
-   - Admin gõ sai mật khẩu: Hệ thống nhận diện nhịp gõ tay con người và tài khoản hợp lệ để **không tự khóa nhầm IP quản trị**.
-   - Khi vượt ngưỡng an toàn (thử sai dồn dập 23 lần): Agent lập tức chuyển sang chế độ bảo vệ, chặn UFW và gửi email cảnh báo về `duytien0125@gmail.com`.
-3. **Kịch bản 3 — Tấn công Hydra tốc độ cao (High-Velocity Brute Force):**
-   - Dùng Hydra quét mật khẩu tài khoản `root`: Tầng 1 phản ứng chặn tức thì (**dưới 0.5 giây**), dập tắt công cụ tấn công ngay từ nhịp đầu; Tầng 2 AI phân tích lịch sử 2.132 sự kiện và kết luận `malicious_activity_likely`.
+   - **Kết quả thực tế:** Dù log `sudo` không chứa IP nguồn, Agent Tầng 1 đã tự động truy vết ngược ra IP Kali, chèn lệnh chặn UFW và **ngắt phiên SSH đang chiếm root** (`Connection closed by remote host`). Theo log: lệnh `sudo` lúc 00:55:36 ➔ chặn UFW lúc 00:55:40 ➔ ngắt phiên lúc 00:55:41 (**khoảng 4–5 giây** đầu-cuối).
+2. **Kịch bản 2 — Admin gõ sai mật khẩu (kiểm tra chống chặn nhầm):**
+   - **Kết quả thực tế: CHƯA ĐẠT.** IP vẫn bị chặn lúc 01:04:14 với bộ đếm "tổng thất bại = 23". Nguyên nhân (phát hiện ở Tuần 7–8): Wazuh gửi **mỗi alert 2 lần** (cùng `id`) nên bộ đếm bị nhân đôi, cộng dồn với số lần sai của Kịch bản 1, vượt ngưỡng an toàn 10 lần. Đã sửa (lọc alert trùng theo `id`) và cần test lại trên máy ảo.
+   - Email cảnh báo được gửi về `duytien0125@gmail.com`.
+3. **Kịch bản 3 — Tấn công Hydra tốc độ cao:**
+   - Dùng Hydra quét mật khẩu `root`: alert đầu tiên do Wazuh tạo lúc 01:15:33.7 ➔ chặn UFW lúc 01:15:37 (**khoảng 3–4 giây**, chủ yếu do thời gian gọi lệnh UFW qua SSH). Tầng 2 AI kết luận `malicious_activity_likely`.
+
+> **Đính chính (04/12/2026):** Bản trước của báo cáo này ghi "Tầng 1 chặn dưới 0.5 giây" và "không khóa nhầm IP quản trị" ở Kịch bản 2. Hai ý này không đúng với log thực tế ở trên: 0.5 giây chỉ là phần tính toán logic, chưa gồm thời gian Wazuh gửi alert và thời gian thực thi UFW qua SSH; Kịch bản 2 thực tế đã bị chặn. Con số "2.132 sự kiện" cũng bị thổi phồng do alert trùng lặp.
 
 ---
 
@@ -28,10 +30,10 @@ Hệ thống đã kiểm chứng thành công trọn vẹn 3 kịch bản thực
           │ (SSH Brute force / Leo quyền sudo)
           ▼
 [Ubuntu Server 192.168.56.101 - Wazuh Manager]
-          │ (Webhook đẩy alert JSON <5ms)
+          │ (Webhook đẩy alert JSON, ~1 giây sau khi có log)
           ▼
 [Windows Host 192.168.56.1 - SOC Agent Hybrid 2 Tầng]
-          ├── TẦNG 1 (Thời gian thực <0.5s):
+          ├── TẦNG 1 (không chờ LLM; logic ~8 ms, thực thi UFW qua SSH ~2–3 giây):
           │    ├── Tương quan Kill-Chain & Kiểm tra Policy Whitelist
           │    ├── Chặn ngay IP trên UFW (Rule Deny #1)
           │    └── Ngắt phiên SSH kẻ xâm nhập (/usr/local/sbin/soc-kill-session)
@@ -49,7 +51,7 @@ Hệ thống đã kiểm chứng thành công trọn vẹn 3 kịch bản thực
 
 ![Bản tin HTML cảnh báo an ninh chuẩn SOC](docs/images/email_alert_rendered.png)
 
-*Hình 2: Kịch bản 2 — Bản tin cảnh báo chi tiết do AI sinh ra (Rule 5763, MITRE T1110, Qwen3:4b) kèm thông báo cách ly UFW 15 phút.*
+*Hình 2: Bản tin cảnh báo do AI sinh ra (Rule 5763, MITRE T1110, qwen3:4b) kèm thông báo cách ly UFW 15 phút. Đây là lần chặn ở Kịch bản 2 (chặn nhầm admin, xem đính chính ở trên).*
 
 ![Minh chứng toàn trình Tầng 1 và Tầng 2 trong thực tế](docs/images/tier1_tier2_full_cycle.png)
 
@@ -57,7 +59,7 @@ Hệ thống đã kiểm chứng thành công trọn vẹn 3 kịch bản thực
 
 ![Báo cáo phân tích chuyên sâu của AI cho Hydra](docs/images/hydra_root_bruteforce_report.png)
 
-*Hình 4: Kịch bản 3 — Tầng 2 AI đọc lịch sử Wazuh, đưa ra kết luận tấn công Brute Force 25 lần/phút.*
+*Hình 4: Kịch bản 3 — Báo cáo Tầng 2 cho cuộc tấn công Hydra (số sự kiện lịch sử trong ảnh bị thổi phồng do alert trùng lặp, đã sửa ở Tuần 7–8).*
 
 ---
 

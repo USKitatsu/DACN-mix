@@ -20,6 +20,7 @@ SECRET_PATTERNS = [
     (re.compile(r"sk-[A-Za-z0-9_-]{40,}"), "OpenAI API Key"),
     (re.compile(r"gsk_[A-Za-z0-9_-]{40,}"), "Groq API Key"),
     (re.compile(r"ghp_[A-Za-z0-9]{36}"), "GitHub Personal Access Token"),
+    (re.compile(r"""WEBHOOK_AUTH_TOKEN["']\s*,\s*["'][0-9a-fA-F]{32,}["']"""), "Hardcoded Webhook Auth Token"),
 ]
 
 # Các file nguy hiểm tuyệt đối không được phép nằm trong Git
@@ -28,7 +29,10 @@ BLOCKED_FILES = [
     ".env.local",
     "id_rsa",
     "id_rsa.pub",
+    "id_ed25519",
+    "id_ed25519.pub",
     "soc_agent_key",
+    "webhook_key.pem",
 ]
 
 def run_audit():
@@ -45,7 +49,7 @@ def run_audit():
         tracked_files = [f.strip() for f in res.stdout.splitlines() if f.strip()]
         
         for bf in BLOCKED_FILES:
-            if bf in tracked_files:
+            if bf in tracked_files or any(tf.endswith("/" + bf) for tf in tracked_files):
                 print(f"  ❌ NGUY HIỂM: File '{bf}' đang bị Git theo dõi! Cần xóa khỏi Git ngay.")
                 issues_found += 1
 
@@ -63,8 +67,8 @@ def run_audit():
     scan_extensions = (".py", ".json", ".md", ".txt", ".yml", ".yaml", ".sh")
     
     for root, dirs, files in os.walk("."):
-        # Bỏ qua thư mục venv, git, runs
-        if any(ignored in root for ignored in [".venv", ".git", "runs", "__pycache__"]):
+        # Bỏ qua thư mục venv, git, runs, certs
+        if any(ignored in root for ignored in [".venv", ".git", "runs", "__pycache__", "certs"]):
             continue
             
         for file in files:

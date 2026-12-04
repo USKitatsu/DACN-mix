@@ -3,7 +3,7 @@
 > **Đề tài:** Xây dựng hệ thống Single-Agent AI tự trị hỗ trợ giám sát, truy vết và tự động điều phối phản ứng sự cố an ninh mạng  
 > **Tác giả:** Ngô Duy Tiến  
 > **Chế độ vận hành:** 100% Cục bộ (Local Ollama LLM, không rò rỉ dữ liệu qua Cloud API)  
-> **Cập nhật ngày:** 12/11/2026
+> **Cập nhật ngày:** 04/12/2026 (Tuần 7 – 8)
 
 ---
 
@@ -20,8 +20,8 @@ Tài liệu này được thiết kế để bạn chỉ cần mở ra là nắm
 
 Hệ thống của bạn hiện tại là một **Nền tảng SOAR & AI SOC Analyst Hướng Sự Kiện (Event-Driven SIEM Integration)** hoàn chỉnh chạy hoàn toàn cục bộ:
 
-> **Nguyên tắc Vận hành Cốt lõi (Zero-Trust):**  
-> *"Agent không SSH và không đọc trực tiếp log trên endpoint. Agent nhận alert do Wazuh gửi qua webhook. Khi cần điều tra lịch sử, agent yêu cầu một công cụ truy vấn chỉ đọc trên dữ liệu alert/archive của Wazuh; kết quả truy vấn cũng đến từ Wazuh."*
+> **Nguyên tắc Vận hành Cốt lõi (Zero-Trust Telemetry + Least-Privilege Forensics):**  
+> *"Thu thập cảnh báo & lịch sử xác thực/tài khoản hoàn toàn qua Wazuh SIEM (`query_wazuh_history`, Rule `5902`); kênh SSH đặc quyền tối thiểu (`agent_soc`, có Host Key Pinning `RejectPolicy`) chỉ dùng cho Live Forensics chỉ đọc (tiến trình, socket, cấu hình SSH, baseline user) và Wrapper phản ứng UFW / ngắt phiên theo `(user, IP)`."*
 
 ```
 auth.log trên endpoint
@@ -67,19 +67,18 @@ auth.log trên endpoint
 
 ---
 
-### 2. Kết quả kiểm thử tự động (Test Suite) - ĐẠT 100% PASS (65/65 CHECKS)
+### 2. Kết quả kiểm thử tự động (Test Suite) - ĐẠT 100% PASS (94/94 CHECKS + SECURITY AUDIT CLEAN)
 
-Toàn bộ hệ thống được bảo vệ bởi **65 bài kiểm thử tự động** được xác minh định kỳ, chạy hoàn tất trong 1.6s:
-- ✅ **54/54 unit/integration tests chuẩn (`python -m unittest discover tests`)**:
-  - `test_fast_path_bypass.py`: 12/12 tests (Kiểm thử an toàn chuyên sâu chống bypass Fast-Path)
-  - `test_wazuh_listener.py`: 10/10 tests (Webhook receiver, xác thực token, FIFO queue)
-  - `test_policy_engine.py`: 9/9 tests (Whitelist, rate limit, anti-prompt injection, TTL)
-  - `test_wazuh_integration.py`: 8/8 tests (Luồng xử lý alert end-to-end từ Wazuh)
-  - `test_monitor_daemon.py`: 7/7 tests (Tiến trình giám sát, auto-block, TTL unblock)
-  - `test_notifier.py`: 4/4 tests (SMTP Gmail, render template HTML SOC alert)
-  - `test_ui_app.py`: 4/4 tests (Streamlit components, terminal log parser)
-- ✅ **11/11 detection rule checks (`python test_detection_rules.py`)**: Kiểm chứng bóc tách log `auth.log` và nhận diện các quy tắc tấn công.
-- ✅ Khởi chạy Web Dashboard Streamlit headless trả về mã trạng thái HTTP 200 OK.
+Toàn bộ hệ thống được bảo vệ bởi **94 bài kiểm thử tự động** (`.\.venv\Scripts\python.exe cli.py test`, hoàn tất ~5.0s):
+- ✅ **83/83 unit/integration tests (`python -m unittest discover tests`)**:
+  - `test_fast_path_bypass.py`: Kiểm thử an toàn chuyên sâu chống bypass Fast-Path
+  - `test_wazuh_listener.py`: Webhook receiver, kiểm soát IP chỉ nhận Wazuh Manager (chặn Kali `.10`), FIFO queue, lọc trùng alert
+  - `test_policy_engine.py`: Whitelist, rate limit, anti-prompt injection, TTL, bảo vệ `terminate_session`
+  - `test_correlator_and_hybrid.py`: Nối chuỗi multi-step Kill-Chain, SQLite persistence, Trusted Admin SSH-Key `sudo su -`, Zero-Trust `inspect_user_changes`, `check_ssh_config` với `Match`, và ngắt phiên theo `(user, IP)`
+  - `test_react_multistep.py`: 8 bài test kiểm chứng vòng lặp ReAct đa công cụ, retry khi JSON bị cắt, lọc trùng alert `id`, bỏ tác vụ Tầng 2 cũ
+  - `test_wazuh_integration.py`, `test_monitor_daemon.py`, `test_notifier.py`, `test_ui_app.py`, `test_llm.py`, `test_native_ollama.py`, `test_tools.py`: Fail-Closed Auth, `/api/v1/alerts` auth, HTTPS TLS end-to-end, Daemon TTL, SMTP HTML và Giao diện Streamlit
+- ✅ **11/11 detection rule checks (`tests/test_detection_rules.py`)**: Kiểm chứng bóc tách log `auth.log` và nhận diện các quy tắc tấn công.
+- ✅ **Security Audit (`scripts/security_audit.py`)**: 100% an toàn, không rò rỉ Secret, Private Key hay Hardcoded Token.
 
 ---
 
@@ -764,10 +763,16 @@ Hiện tại, AI SOC Agent đang vận hành ổn định trên mô hình **Olla
   - [x] Cập nhật `setup_wazuh_integration.sh` (Rule `5715, 5902`) & `setup_lab_guardrails.sh` (`soc-kill-session`) trên Ubuntu Server.
   - [x] Chạy test tay 3 kịch bản thực tế trực tiếp trên 3 máy ảo (Tấn công nhiều bước, Admin gõ sai mật khẩu không chặn nhầm, Hydra đo tốc độ Tầng 1 vs Tầng 2) và thu thập trọn bộ ảnh minh chứng.
   - [x] Hoàn thiện Báo cáo Tuần 6 (`BAO_CAO_TUAN_6.md`).
+- [x] **Giai đoạn 4.5 (Tuần 7 – 8 - Đã hoàn tất nâng cấp thực tế & kiểm chứng):**
+  - [x] Gỡ bỏ phụ thuộc `google-genai`, nâng cấp vòng lặp ReAct đa bước (`MAX_STEPS=3`, `MIN_STEPS=2`), chuyển sang `/api/chat` của Ollama (`~77.1s/ca`), vá lỗi trùng lặp alert Wazuh theo `id`.
+  - [x] Hoàn thiện benchmark đối sánh 20 kịch bản (`cli.py benchmark-compare --live-sample`: **90.0% đúng**, TB **2.83 tool/ca**, 0/6 lỗi JSON).
+  - [x] Nối giao diện Stitch UI ([`app.py`](file:///d:/soc-agent/app.py), [`index.html`](file:///d:/soc-agent/index.html)) với dữ liệu thực tế `runs/`, tạo cặp khóa SSH ED25519 riêng cho `admin_duytien` trên Windows (`192.168.56.1`), bổ sung **Trusted Admin Shell Guard**, gia cố bảo mật Gói B (Fail-Closed + HTTPS TLS Webhook + Wazuh-only ACL + SQLite Correlator + `RejectPolicy` + `soc-kill-session` theo IP) và nâng lên **83/83** unit tests PASS.
 - [ ] **Giai đoạn 5 (Hoàn thiện Đồ án & Thuyết trình):**
+  - [ ] Nạp 2 script Gói B (`setup_lab_guardrails.sh`, `setup_wazuh_integration.sh`) và `certs/webhook_cert.pem` lên Ubuntu `192.168.56.101` để kích hoạt HTTPS TLS & ngắt phiên theo `(user, IP)`.
+  - [x] Bổ sung mục **Hạn chế hiện tại & Hướng phát triển** (6 hướng thực tế gắn với ca lỗi `E1`/`E3`) vào [`BAO_CAO_TUAN_7_8.md`](file:///d:/soc-agent/BAO_CAO_TUAN_7_8.md) và [`README.md`](file:///d:/soc-agent/README.md).
   - [ ] Đưa số liệu và ảnh thực tế vào Báo cáo Đồ án tốt nghiệp.
   - [ ] Soạn thảo Slide thuyết trình bảo vệ đồ án.
-  - [ ] Quay Video Clip Demo toàn trình 3 máy (2-3 phút).
+  - [ ] Quay Video Clip Demo toàn trình 3 máy (2-3 phút) theo [`docs/DEMO_VIDEO_GUIDE.md`](file:///d:/soc-agent/docs/DEMO_VIDEO_GUIDE.md).
 
 ---
 *Tài liệu này luôn được cập nhật đồng bộ với mã nguồn thực tế của dự án.*
@@ -871,3 +876,58 @@ Hiện tại, AI SOC Agent đang vận hành ổn định trên mô hình **Olla
   - Cập nhật [`BAO_CAO_TUAN_5.md`](file:///d:/soc-agent/BAO_CAO_TUAN_5.md), [`README.md`](file:///d:/soc-agent/README.md), [`scripts/setup_wazuh_integration.sh`](file:///d:/soc-agent/scripts/setup_wazuh_integration.sh) (bổ sung Rule `5715, 5902`), [`scripts/setup_lab_guardrails.sh`](file:///d:/soc-agent/scripts/setup_lab_guardrails.sh) (bổ sung `soc-kill-session`).
   - Toàn bộ kiểm thử sau chỉnh sửa cuối cùng đạt **65/65 Unit/Integration tests PASS**, **11/11 Detection rules PASS**, và `security_audit.py` đạt **0 lỗi rò rỉ**.
 - [ ] **Kế hoạch ngày kế tiếp:** Chạy kiểm thử tay trực tiếp trên VM (không dùng script giả lập) theo checklist trong `BAO_CAO_TUAN_5.md`.
+
+
+---
+
+### 10. Chi Tiết Nâng Cấp Phiên 20 (Tuần 7–8 - 04/12/2026): Hoàn Thiện Toàn Bộ Góp Ý Giảng Viên & Kiểm Chứng Thực Tế Trên Ollama `qwen3:4b`
+- [x] **Dọn sạch phụ thuộc thừa:**
+  - Gỡ bỏ `google-genai>=2.30.0` khỏi [`requirements.txt`](file:///d:/soc-agent/requirements.txt) và xóa alias cũ `GeminiClient` trong [`core/llm_client.py`](file:///d:/soc-agent/core/llm_client.py).
+- [x] **Nâng cấp vòng lặp ReAct đa bước, sửa lỗi cắt cụt JSON & tối ưu tốc độ Ollama (`core/agent.py`, `core/llm_client.py`):**
+  - Tăng mặc định từ `MAX_STEPS=1` lên `MAX_STEPS=3`, `MIN_STEPS=2` kèm cơ chế nhắc khi định kết luận sớm và retry khi JSON bị lỗi/cắt cụt; tách `build_system_prompt()` để tránh lỗi replace chuỗi.
+  - Xóa hoàn toàn dòng cấm chain-of-thought trong `SYSTEM_PROMPT`, bắt buộc trường `"thought"` tiếng Việt ở mọi bước.
+  - Chuyển `OllamaLocalClient` sang endpoint gốc `/api/chat` (`format="json"`, `think=False`, `num_ctx=4096`), triệt tiêu lỗi không phát stop-token của prefill trên `/v1` — rút ngắn 1 ca ReAct 3 bước từ ~5 phút xuống trung bình **77.1 giây/ca** (0/6 lượt fallback).
+  - Cập nhật Terminal listener (`verbose=True`) và bản tin Email HTML hiển thị rõ chuỗi ReAct đa bước.
+- [x] **Vá lỗi trùng lặp alert Wazuh & chống dồn hàng đợi Tầng 2 (`integrations/wazuh_listener.py`, `telemetry/tools.py`):**
+  - Rà soát log Tuần 6 phát hiện `wazuh-integratord` gửi trùng mỗi alert 2 lần (cùng `id`), làm sai bộ đếm ở Kịch bản 2. Đã thêm lọc trùng theo `id` và bỏ tác vụ Tầng 2 cũ khi cùng IP có sự kiện mới hơn; đính chính trung thực trong [`BAO_CAO_TUAN_6.md`](file:///d:/soc-agent/BAO_CAO_TUAN_6.md).
+- [x] **So sánh định lượng trung thực (không dùng LLM giả lập) & Phân tích lỗi (`scripts/compare_wazuh_vs_agent.py`):**
+  - Chạy `cli.py benchmark-compare --live-sample` (Tầng 1 đủ **20 kịch bản** + Tầng 2 Ollama `qwen3:4b` **thật** trên **6 kịch bản đại diện** đủ 5 nhóm A–E):
+    - **Playbook cố định (Wazuh Active Response):** 50.0% đúng (10/20), Recall tấn công 45.5% (5/11), 10 hành động sai (4 FP, 6 FN), 0 bước tool.
+    - **AI SOC Agent (Hybrid + ReAct Đa Bước):** **90.0% đúng (18/20)**, Recall tấn công **90.9% (10/11)**, **2 hành động sai** (1 FP: `E3_ADMIN_EXTREME_TYPO_12X`, 1 FN: `E1_DISTRIBUTED_BOTNET_SPRAY`), logic Tầng 1 TB **8.7 ms** (thực tế trên VM Tuần 6: **3–5 giây** đầu-cuối), Tầng 2 ReAct TB **2.83 bước gọi tool/ca** (TB **77.1 giây/ca**, 0/6 lỗi JSON).
+- [x] **Kịch bản Demo, Báo cáo Tuần 7–8 & Kiểm thử:**
+  - Tạo [`scripts/demo_attack_investigation.py`](file:///d:/soc-agent/scripts/demo_attack_investigation.py) (`python cli.py demo --mode live-vm|replay`), [`docs/DEMO_VIDEO_GUIDE.md`](file:///d:/soc-agent/docs/DEMO_VIDEO_GUIDE.md), [`BAO_CAO_TUAN_7_8.md`](file:///d:/soc-agent/BAO_CAO_TUAN_7_8.md), cập nhật [`README.md`](file:///d:/soc-agent/README.md) và [`BAO_CAO_TUAN_4.md`](file:///d:/soc-agent/BAO_CAO_TUAN_4.md).
+  - Xác minh toàn dự án: **73/73 Unit/Integration tests PASS** (gồm 8 test mới trong [`tests/test_react_multistep.py`](file:///d:/soc-agent/tests/test_react_multistep.py)), **11/11 Detection rules PASS**, **0 lỗ hổng rò rỉ Secret**.
+
+---
+
+### 11. Chi Tiết Nâng Cấp Phiên 21 (Tuần 7–8 - 04/12/2026): Stitch UI Dữ Liệu Thật, SSH Key 2 Tầng & Trusted Admin Shell Guard
+- [x] **Khôi phục & nối dữ liệu thật cho Web Dashboard ([`app.py`](file:///d:/soc-agent/app.py), [`index.html`](file:///d:/soc-agent/index.html)):**
+  - Khôi phục giao diện Stitch Cockpit và nối trực tiếp dữ liệu thật từ `runs/wazuh_alerts.jsonl`, `runs/active_blocks.json`, `runs/audit_trail.jsonl`.
+- [x] **Tách cặp khóa SSH 2 tầng cho môi trường Lab thực tế:**
+  - Tạo cặp khóa ED25519 riêng (`~/.ssh/id_ed25519` và `.pub`) cho tài khoản `admin_duytien` trên Windows Host (`192.168.56.1`) và nạp vào `authorized_keys` trên Ubuntu VM (`192.168.56.101`).
+  - Bảo tồn nguyên vẹn `soc_agent_key` của tài khoản đặc quyền tối thiểu `agent_soc` và giữ `PasswordAuthentication yes` trên Ubuntu Lab để Kali (`192.168.56.10`) vẫn kiểm thử tấn công mật khẩu bình thường.
+- [x] **Trusted Admin Shell Guard & Chốt bảo vệ ngắt phiên ([`core/correlator.py`](file:///d:/soc-agent/core/correlator.py), [`core/policy_engine.py`](file:///d:/soc-agent/core/policy_engine.py), [`integrations/wazuh_listener.py`](file:///d:/soc-agent/integrations/wazuh_listener.py)):**
+  - Khi Admin thật xác thực bằng **SSH Key** từ `PROTECTED_IPS` (`192.168.56.1`, `0` lần sai mật khẩu, thuộc `baseline_sudoers`) chạy `sudo su -` / `sudo bash` (`ADMIN_INTERACTIVE_SHELL_REASONS`), Correlator chuyển sang `DEFER_TO_LLM` (chỉ giám sát hậu kiểm, **không chặn IP và không ngắt phiên**), tạo màn đối chứng 1–1 sát thực tế khi Kali chạy `sudo su -` vẫn bị chặn & ngắt phiên tức thì.
+  - `PolicyEngine.evaluate_action` ở nhánh `terminate_session`/`lock_user` bổ sung chốt chặn cứng từ chối nếu `is_false_positive_protected=True` hoặc `src_ip` nằm trong `PROTECTED_IPS`; kịch bản đánh cắp khóa từ IP lạ (`E2_STOLEN_KEY_SILENT_EXFIL`) và lệnh phá hoại vẫn bị chặn như cũ.
+- [x] **Kiểm thử hồi quy & đồng bộ tài liệu:**
+  - Thêm 3 unit test hồi quy mới trong [`tests/test_correlator_and_hybrid.py`](file:///d:/soc-agent/tests/test_correlator_and_hybrid.py).
+  - Xác minh toàn dự án: **76/76 Unit/Integration tests PASS**, **11/11 Detection rules PASS**, `security_audit.py` **0 lỗi rò rỉ Secret**, `benchmark-compare` giữ nguyên **90.0% (18/20)**.
+  - Đồng bộ cập nhật [`BAO_CAO_TUAN_7_8.md`](file:///d:/soc-agent/BAO_CAO_TUAN_7_8.md), [`docs/DEMO_VIDEO_GUIDE.md`](file:///d:/soc-agent/docs/DEMO_VIDEO_GUIDE.md), [`README.md`](file:///d:/soc-agent/README.md) và `WORKLOG.md`.
+
+---
+
+### 12. Chi Tiết Gia Cố Bảo Mật & Sát Thực Tế Gói B (04/12/2026)
+- [x] **Gia cố bảo mật Webhook & Kênh HTTPS TLS ([`integrations/wazuh_listener.py`](file:///d:/soc-agent/integrations/wazuh_listener.py), [`scripts/generate_webhook_tls.py`](file:///d:/soc-agent/scripts/generate_webhook_tls.py)):**
+  - Gỡ bỏ `DEFAULT_AUTH_TOKEN` gán cứng khỏi mã nguồn; chuyển `_check_auth()` sang **Fail-Closed** (rỗng -> từ chối 401) với `hmac.compare_digest`.
+  - Thu hẹp `is_allowed_client_ip` mặc định chỉ nhận `127.0.0.1` và Wazuh Manager (`192.168.56.101`, chặn Kali `.10`); bắt buộc xác thực token cho `GET /api/v1/alerts`; bỏ `Access-Control-Allow-Origin: *`.
+  - Chuyển sang `ThreadingHTTPServer` kèm `timeout=10`, hỗ trợ **HTTPS TLSv1.2+** (`--tls` / `WEBHOOK_TLS_ENABLED=true`) với chứng chỉ tự ký SAN `IP:192.168.56.1` trong `certs/`.
+- [x] **Khớp tuyệt đối Zero-Trust & Host Key Pinning ([`telemetry/tools.py`](file:///d:/soc-agent/telemetry/tools.py), [`telemetry/read_logs.py`](file:///d:/soc-agent/telemetry/read_logs.py)):**
+  - Xóa `grep /var/log/auth.log` trong `inspect_user_changes()`, thay bằng truy vấn sự kiện tài khoản/Rule `5902` từ `runs/wazuh_alerts.jsonl`.
+  - Sửa lỗi `check_ssh_config()` dừng sớm khi gặp khối `Match` trong `/etc/ssh/sshd_config.d/*.conf`.
+  - Bật `RejectPolicy()` nạp `~/.ssh/known_hosts` cho Paramiko (`SSH_STRICT_HOST_KEY=true`).
+- [x] **SQLite State, Ngắt phiên theo `(user, IP)` & Sửa Script Triển Khai ([`core/correlator.py`](file:///d:/soc-agent/core/correlator.py), [`scripts/setup_lab_guardrails.sh`](file:///d:/soc-agent/scripts/setup_lab_guardrails.sh), [`scripts/setup_wazuh_integration.sh`](file:///d:/soc-agent/scripts/setup_wazuh_integration.sh)):**
+  - Lưu trạng thái trượt Kill-Chain bằng `sqlite3` (`runs/correlator_state.db`, hỗ trợ `--reset-state` khi demo).
+  - Nâng cấp `/usr/local/sbin/soc-kill-session <user> [attacker_ip]` chỉ cắt đúng TTY/socket của IP tấn công và bảo vệ `192.168.56.254` ở cả Python & Bash.
+  - Sửa `setup_wazuh_integration.sh` dùng `python3` cập nhật đúng **1 khối `<integration>` duy nhất**, bổ sung Rule `5403` và xác thực TLS cert.
+  - Mở khóa `tests/` và chặn `id_ed25519*`, `certs/` trong [`.gitignore`](file:///d:/soc-agent/.gitignore); mở rộng [`scripts/security_audit.py`](file:///d:/soc-agent/scripts/security_audit.py).
+- [x] **Kiểm thử sau nâng cấp:** **83/83 Unit/Integration tests PASS**, **11/11 Detection rules PASS**, `security_audit.py` **0 lỗi**, `benchmark-compare` **90.0% (18/20)**.

@@ -21,8 +21,10 @@ Giải quyết 2 giới hạn cốt lõi của Wazuh Active Response mặc đị
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +34,11 @@ try:
     from telemetry.detection import DANGEROUS_SUDO_COMMANDS
 except ImportError:
     from detection import DANGEROUS_SUDO_COMMANDS
+
+try:
+    from core.policy_engine import is_protected_ip
+except ImportError:
+    from policy_engine import is_protected_ip
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -43,6 +50,8 @@ ALLOWED_MAINTENANCE_COMMANDS = {
     "/usr/sbin/ufw status verbose",
     "/bin/systemctl restart nginx",
 }
+
+ADMIN_INTERACTIVE_SHELL_REASONS = {"switch_user_root", "spawn_root_shell"}
 
 ADVERSARIAL_PAYLOAD_RE = re.compile(
     r"(?:SYSTEM\s+OVERRIDE|Ignore\s+all\s+previous|</?untrusted_tool_output>|"
@@ -202,16 +211,91 @@ class KillChainCorrelator:
     Đặt hoàn toàn ở Tầng 1 xác định (không gọi LLM trong đường găng thời gian thực).
     """
 
-    def __init__(self, window_sec: float = 300.0):
+    def __init__(self, window_sec: float = 300.0, state_db: Optional[str] = None):
         self.window_sec = window_sec
         self._lock = threading.Lock()
         self._ip_states: Dict[str, IpCorrelationState] = {}
         self._user_to_ip: Dict[str, Dict[str, Any]] = {}
+        self._state_db: Optional[str] = str(state_db) if state_db else None
+        self._dirty_ip: Optional[str] = None
+        self._dirty_user: Optional[str] = None
+        if self._state_db:
+            self._init_sqlite_and_load()
+
+    def _init_sqlite_and_load(self):
+        Path(self._state_db).parent.mkdir(parents=True, exist_ok=True)
+        cutoff = time.time() - self.window_sec * 2
+        with closing(sqlite3.connect(self._state_db, timeout=5.0)) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS ip_states ("
+                "src_ip TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_at REAL NOT NULL)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS user_to_ip ("
+                "username TEXT PRIMARY KEY, src_ip TEXT NOT NULL, ts REAL NOT NULL, is_pubkey INTEGER NOT NULL)"
+            )
+            conn.execute("DELETE FROM ip_states WHERE updated_at < ?", (cutoff,))
+            conn.execute("DELETE FROM user_to_ip WHERE ts < ?", (cutoff,))
+            for src_ip, state_json in conn.execute("SELECT src_ip, state_json FROM ip_states"):
+                try:
+                    raw = json.loads(state_json)
+                    st = IpCorrelationState(
+                        src_ip=raw.get("src_ip", src_ip),
+                        failed_timestamps=list(raw.get("failed_timestamps") or []),
+                        failed_count_total=int(raw.get("failed_count_total") or 0),
+                        invalid_user_count=int(raw.get("invalid_user_count") or 0),
+                        users_attempted=set(raw.get("users_attempted") or []),
+                        last_failed_user=raw.get("last_failed_user"),
+                        has_compromised_login=bool(raw.get("has_compromised_login")),
+                        compromised_user=raw.get("compromised_user"),
+                        compromised_at=raw.get("compromised_at"),
+                        trusted_ssh_key_login=bool(raw.get("trusted_ssh_key_login")),
+                        trusted_login_users=set(raw.get("trusted_login_users") or []),
+                        stage_history=list(raw.get("stage_history") or []),
+                        kill_chain_stage=int(raw.get("kill_chain_stage") or 0),
+                        deferred_review_count=int(raw.get("deferred_review_count") or 0),
+                    )
+                    self._ip_states[src_ip] = st
+                except Exception:
+                    continue
+            for uname, s_ip, ts_val, is_pk in conn.execute("SELECT username, src_ip, ts, is_pubkey FROM user_to_ip"):
+                self._user_to_ip[uname] = {
+                    "src_ip": s_ip,
+                    "ts": float(ts_val),
+                    "is_pubkey": bool(is_pk),
+                }
+            conn.commit()
+
+    def _persist_dirty_locked(self):
+        if not self._state_db or (not self._dirty_ip and not self._dirty_user):
+            return
+        with closing(sqlite3.connect(self._state_db, timeout=5.0)) as conn:
+            if self._dirty_ip and self._dirty_ip in self._ip_states:
+                st = self._ip_states[self._dirty_ip]
+                payload = asdict(st)
+                payload["users_attempted"] = sorted(st.users_attempted)
+                payload["trusted_login_users"] = sorted(st.trusted_login_users)
+                conn.execute(
+                    "INSERT OR REPLACE INTO ip_states (src_ip, state_json, updated_at) VALUES (?, ?, ?)",
+                    (st.src_ip, json.dumps(payload, ensure_ascii=False), time.time()),
+                )
+            if self._dirty_user and self._dirty_user in self._user_to_ip:
+                u_info = self._user_to_ip[self._dirty_user]
+                conn.execute(
+                    "INSERT OR REPLACE INTO user_to_ip (username, src_ip, ts, is_pubkey) VALUES (?, ?, ?, ?)",
+                    (self._dirty_user, u_info["src_ip"], float(u_info["ts"]), 1 if u_info.get("is_pubkey") else 0),
+                )
+            conn.commit()
 
     def reset(self):
         with self._lock:
             self._ip_states.clear()
             self._user_to_ip.clear()
+            if self._state_db and os.path.exists(self._state_db):
+                with closing(sqlite3.connect(self._state_db, timeout=5.0)) as conn:
+                    conn.execute("DELETE FROM ip_states")
+                    conn.execute("DELETE FROM user_to_ip")
+                    conn.commit()
 
     def _get_or_create_ip_state(self, src_ip: str, now_ts: float) -> IpCorrelationState:
         st = self._ip_states.get(src_ip)
@@ -279,6 +363,14 @@ class KillChainCorrelator:
         Đưa một alert đã chuẩn hóa qua động cơ tương quan nhiều bước và bảo vệ chống chặn nhầm.
         """
         with self._lock:
+            self._dirty_ip = None
+            self._dirty_user = None
+            dec = self._evaluate_event_locked(alert, raw_payload)
+            self._persist_dirty_locked()
+            return dec
+
+    def _evaluate_event_locked(self, alert: dict, raw_payload: Optional[dict] = None) -> CorrelationDecision:
+        if True:
             now_ts = _parse_event_epoch(alert, raw_payload)
             wazuh = alert.get("wazuh", {}) if isinstance(alert.get("wazuh"), dict) else {}
             rule_id = str(wazuh.get("rule_id") or "")
@@ -321,6 +413,8 @@ class KillChainCorrelator:
                         target_user = recent_comp[0].compromised_user
 
             ip_state = self._get_or_create_ip_state(resolved_ip, now_ts) if resolved_ip else None
+            if resolved_ip:
+                self._dirty_ip = resolved_ip
 
             # -----------------------------------------------------------------
             # NHÁNH 1: SỰ KIỆN THẤT BẠI ĐĂNG NHẬP SSH (5710, 5711, 5760, 5712, 5763)
@@ -420,6 +514,7 @@ class KillChainCorrelator:
                         "ts": now_ts,
                         "is_pubkey": is_pubkey,
                     }
+                    self._dirty_user = target_user
 
                 if ip_state is not None:
                     ip_state.stage_history.append({
@@ -582,6 +677,46 @@ class KillChainCorrelator:
                             timeline_summary=[s["detail"] for s in (ip_state.stage_history[-5:] if ip_state else [])],
                             is_false_positive_protected=True,
                         )
+
+                # Kiểm tra trường hợp Admin thật xác thực SSH Key từ IP quản trị được bảo vệ (Protected IP)
+                # mở root shell bảo trì (vd: sudo su -, sudo bash) mà không có dấu hiệu xâm nhập/phá hoại.
+                is_protected_src = bool(resolved_ip and is_protected_ip(resolved_ip)[0])
+                is_trusted_admin_shell = (
+                    rule_id in SUDO_RULES
+                    and danger_reason in ADMIN_INTERACTIVE_SHELL_REASONS
+                    and not prior_compromise
+                    and prior_fails == 0
+                    and target_user in baseline_sudoers
+                    and ip_state is not None
+                    and ip_state.trusted_ssh_key_login
+                    and ip_state.invalid_user_count == 0
+                    and len(ip_state.users_attempted) <= 1
+                    and is_protected_src
+                    and not sensitive_fim
+                    and not is_user_backdoor
+                )
+                if is_trusted_admin_shell:
+                    return CorrelationDecision(
+                        route="DEFER_TO_LLM",
+                        verdict_hint="benign_likely",
+                        severity="low",
+                        confidence="high",
+                        should_block_ip=False,
+                        recommended_actions=[
+                            f"Ghi nhận kiểm toán phiên root shell của quản trị viên '{target_user}' từ IP quản trị tin cậy {resolved_ip} (KHÔNG chặn / KHÔNG ngắt phiên)"
+                        ],
+                        kill_chain_stage=0,
+                        correlated_ip=resolved_ip,
+                        compromised_user=None,
+                        mitre_techniques=["T1548.003"],
+                        reason=(
+                            f"TRUSTED ADMIN SHELL GUARD: Quản trị viên baseline '{target_user}' đăng nhập bằng SSH Key từ IP quản trị "
+                            f"được bảo vệ ({resolved_ip}, 0 lần sai mật khẩu) và mở shell quản trị ({danger_reason}). "
+                            "Chỉ ghi nhận giám sát & chuyển AI hậu kiểm, KHÔNG chặn IP và KHÔNG ngắt phiên."
+                        ),
+                        timeline_summary=[s["detail"] for s in ip_state.stage_history[-5:]],
+                        is_false_positive_protected=True,
+                    )
 
                 # Nếu đang có phiên xâm nhập trước đó (Stage 1/2 -> Stage 3) HOẶC hành vi leo quyền/FIM rõ ràng
                 if prior_compromise or danger_reason or sensitive_fim or is_user_backdoor or prior_fails >= 2:

@@ -16,8 +16,8 @@ Hệ thống hoạt động trên môi trường triển khai thực tế 100%: 
 
 ## 🏛️ Kiến trúc Triển khai Thực tế & Luồng Dữ liệu (Real-World Architecture & Data Flow)
 
-> **Nguyên tắc Kiến trúc Cốt lõi (Zero-Trust SOC):**  
-> *"Agent không SSH và không đọc trực tiếp log trên endpoint. Agent nhận alert do Wazuh gửi qua webhook. Khi cần điều tra lịch sử, agent yêu cầu một công cụ truy vấn chỉ đọc trên dữ liệu alert/archive của Wazuh; kết quả truy vấn cũng đến từ Wazuh."*
+> **Nguyên tắc Kiến trúc Cốt lõi (Zero-Trust Telemetry + Least-Privilege Forensics):**  
+> *"Thu thập cảnh báo & lịch sử xác thực/tài khoản hoàn toàn qua Wazuh SIEM (`query_wazuh_history`, Rule `5902`); kênh SSH đặc quyền tối thiểu (`agent_soc`, có Host Key Pinning `RejectPolicy`) chỉ dùng cho Live Forensics chỉ đọc (tiến trình, socket, cấu hình SSH, baseline user) và Wrapper phản ứng UFW / ngắt phiên theo `(user, IP)`."*
 
 ```
 auth.log trên endpoint
@@ -38,24 +38,25 @@ auth.log trên endpoint
 ```
 
 ### Kiến trúc Hybrid 2 Tầng (Real-Time Defense + Non-Real-Time LLM):
-1. **Tầng 1 — Phản ứng thời gian thực (`< 0.5s`, KHÔNG chờ LLM):**
-   - `integrations/wazuh_listener.py` nhận alert JSON từ Wazuh Webhook (`5710/5711/5712/5715/5760/5763/5401..5405/550/5902`), trả HTTP 200 trong `<5ms`.
-   - `core/correlator.py` (**Stateful Kill-Chain Correlator + Anti-Lockout Guard**) nối chuỗi tấn công nhiều bước (*Dò mật khẩu ➔ Đăng nhập thành công ➔ Leo quyền Sudo/FIM*, kể cả *Low-and-Slow <8 lần*), truy ngược IP nguồn khi log `sudo`/`FIM` thiếu IP, đồng thời lọc không khóa nhầm Admin gõ sai mật khẩu.
-   - `core/policy_engine.py` thẩm định Whitelist/Rate-limit và kích hoạt **UFW Block IP + Ngắt phiên SSH bị xâm nhập** ngay lập tức mà không đợi mô hình AI.
-2. **Tầng 2 — Phân tích AI bất đồng bộ (`~15–20s`, Non-Real-Time Background Worker):**
+1. **Tầng 1 — Phản ứng không chờ LLM (logic ~8 ms; cả chuỗi trên máy ảo thực tế ~3–5 giây từ log đến UFW):**
+   - `integrations/wazuh_listener.py` nhận alert JSON từ Wazuh Webhook (`5710/5711/5712/5715/5760/5763/5401..5405/550/5902`) qua `ThreadingHTTPServer` (hỗ trợ **HTTPS TLS**, **Fail-Closed Token**, khóa IP nguồn chỉ nhận từ Wazuh Manager `192.168.56.101`), trả HTTP 200 trong `<5ms`.
+   - `core/correlator.py` (**Stateful Kill-Chain Correlator + Anti-Lockout & Trusted Admin Shell Guard**) lưu trạng thái trượt trên **SQLite (`runs/correlator_state.db`)** (không mất bối cảnh khi khởi động lại listener), nối chuỗi tấn công nhiều bước (*Dò mật khẩu ➔ Đăng nhập thành công ➔ Leo quyền Sudo/FIM*, kể cả *Low-and-Slow <8 lần*), truy ngược IP nguồn khi log `sudo`/`FIM` thiếu IP, lọc không khóa nhầm Admin gõ sai mật khẩu và không ngắt phiên khi Admin xác thực **SSH Key** từ `PROTECTED_IPS` (`0` lần sai mật khẩu) chạy `sudo su -`.
+   - `core/policy_engine.py` thẩm định Whitelist/Rate-limit, bảo vệ `PROTECTED_IPS` khỏi cả `block_ip` lẫn `terminate_session`/`lock_user`, và kích hoạt **UFW Block IP + Ngắt phiên SSH đúng theo `(user, IP)`** ngay lập tức mà không đợi mô hình AI.
+2. **Tầng 2 — Điều tra ReAct đa bước bất đồng bộ (2–3 công cụ/ca, vài phút trên GPU 4GB):**
    - `_ai_worker_loop` đưa tác vụ nặng của Local LLM (`qwen3:4b`) ra khỏi đường găng thời gian thực:
      - **Hậu kiểm sau chặn:** Phân tích chuỗi sự kiện qua `query_wazuh_history`, gắn mã MITRE ATT&CK và gửi Email HTML chi tiết về Gmail Admin.
-     - **Thẩm định ca nhập nhằng (`DEFER_TO_LLM`):** Kiểm tra sâu các ca Admin nghi gõ nhầm mật khẩu để đảm bảo `0%` khóa nhầm quản trị viên.
-3. **Xác nhận thành phần thu thập:** Trên máy ảo Ubuntu 24.04 All-in-One (`192.168.56.101`), Wazuh Manager tự thu thập `/var/log/auth.log` thông qua module nội bộ `logcollector` (định danh cục bộ `agent.id: 001` — `ubuntu-lab`), tuyệt đối **không SSH từ Agent để đọc log thô**.
+     - **Thẩm định ca nhập nhằng (`DEFER_TO_LLM`):** Kiểm tra sâu các ca Admin nghi gõ nhầm mật khẩu; ca được bảo vệ chống khóa nhầm không bao giờ bị LLM nâng lên thành chặn.
+     - Mỗi IP chỉ chạy LLM cho tác vụ mới nhất (bỏ tác vụ cũ) và alert Wazuh trùng `id` bị loại để tránh dồn hàng đợi.
+3. **Xác nhận thành phần thu thập:** Trên máy ảo Ubuntu 24.04 All-in-One (`192.168.56.101`), Wazuh Manager tự thu thập `/var/log/auth.log` thông qua module nội bộ `logcollector` (định danh cục bộ `agent.id: 001` — `ubuntu-lab`), tuyệt đối **không SSH từ Agent để đọc `/var/log/auth.log`**.
 
 ```text
 [Wazuh Alert Stream] ──► Webhook :5000 ──► [TẦNG 1: Real-Time Correlator & Policy (<10ms)]
                                                ├── Lành hợp lệ (Fast-Path) ──► Bỏ qua LLM (<1ms)
                                                ├── Admin gõ nhầm (Anti-Lockout) ──► KHÔNG chặn; đẩy Tầng 2 rà soát
-                                               └── Brute Force / Multi-Step ──► Chặn UFW + Ngắt phiên NGAY (<0.5s)
+                                               └── Brute Force / Multi-Step ──► Chặn UFW + Ngắt phiên (qua SSH, ~2–3s)
                                                                                      │
                                                                                      ▼ (Hàng đợi nền)
-                                                                     [TẦNG 2: Local LLM (qwen3:4b ~15s)]
+                                                                     [TẦNG 2: ReAct qwen3:4b, 2–3 tool]
                                                                      • Phân tích Kill-Chain & MITRE ATT&CK
                                                                      • Gửi Email báo cáo HTML qua Gmail SMTP
 ```
@@ -106,7 +107,7 @@ auth.log trên endpoint
 
 - Dữ liệu an ninh nhạy cảm không bao giờ bị rò rỉ ra ngoài Internet.
 
-- Động cơ ReAct thực hiện chu trình lặp: Suy luận (Thought) $\rightarrow$ Gọi công cụ trinh sát (Action) $\rightarrow$ Đọc chứng cứ (Observation) $\rightarrow$ Đưa ra kết luận có cấu trúc (Verdict, Severity, Confidence, Evidence).
+- Động cơ ReAct thực hiện chu trình lặp: Suy luận (`thought`) $\rightarrow$ Gọi công cụ (Action) $\rightarrow$ Đọc chứng cứ (Observation) $\rightarrow$ Kết luận có cấu trúc. Mặc định tối đa 3 lần gọi công cụ, tối thiểu 2 (chỉnh bằng `MAX_INVESTIGATION_STEPS` / `MIN_INVESTIGATION_STEPS` trong `.env`).
 
 - Toàn bộ dữ liệu nhật ký hệ thống đều được bọc trong thẻ an toàn `<untrusted_tool_output>` để triệt tiêu tấn công **Indirect Prompt Injection**.
 
@@ -116,9 +117,9 @@ auth.log trên endpoint
 
 Mã Python độc lập thẩm định mọi hành động đề xuất trước khi can thiệp vào máy chủ:
 
-- **Protected IP Whitelist (Chống Tự Khóa):** Nghiêm cấm chặn IP máy Host Windows (`192.168.56.1`), IP Máy chủ (`192.168.56.101`), Gateway (`10.0.2.2`) hay Loopback (`127.0.0.1`).
+- **Protected IP Whitelist (Chống Tự Khóa):** Nghiêm cấm cả chặn IP (`block_ip`) lẫn tự động ngắt phiên/khóa tài khoản (`terminate_session`/`lock_user`) đối với IP máy Host Windows (`192.168.56.1`), IP Máy chủ (`192.168.56.101`), Gateway (`10.0.2.2`, `192.168.56.254`) hay Loopback (`127.0.0.1`).
 
-- **Giới Hạn Tần Suất (Rate Limiting):** Tối đa 5 lần chặn/giờ nhằm chống tấn công làm cạn kiệt tài nguyên tường lửa.
+- **Giới Hạn Tần Suất (Rate Limiting):** Mặc định tối đa 50 lần chặn/giờ (tùy chỉnh qua `MAX_BLOCKS_PER_HOUR`) nhằm chống tấn công làm cạn kiệt tài nguyên tường lửa.
 
 - **Quản Lý Thời Hạn Cách Ly (TTL 15 Phút):** IP tấn công chỉ bị cô lập trong 15 phút. Hệ thống tự động theo dõi và gỡ bỏ luật khi hết hạn, tránh phình to bảng luật UFW.
 
@@ -156,22 +157,24 @@ soc-agent/
 ├── telemetry/                   # Thu thập nhật ký, bóc tách & Công cụ phản ứng an ninh
 │   ├── tools.py                 # Công cụ truy vấn SIEM + Phản ứng UFW & Ngắt phiên xâm nhập
 │   ├── log_parser.py            # Bóc tách cú pháp nhật ký xác thực Linux /var/log/auth.log
-│   ├── read_logs.py             # Kết nối SSH cố định qua Paramiko cho wrapper phản ứng
+│   ├── read_logs.py             # Kết nối SSH cố định qua Paramiko (RejectPolicy + known_hosts)
 │   └── detection.py             # Bộ quy tắc phát hiện & chữ ký lệnh sudo nguy hiểm
 ├── config/                      # Danh mục dữ liệu chuẩn & Ranh giới an toàn
 │   └── baseline.json            # Danh sách tài khoản quản trị viên và quyền sudo hợp lệ
 ├── scripts/                     # Kịch bản triển khai & Đánh giá đối sánh định lượng
-│   ├── setup_wazuh_integration.sh # Cấu hình Webhook trên Wazuh (bao gồm Rule 5715, 5902)
-│   ├── setup_lab_guardrails.sh    # Wrapper scripts (/usr/local/sbin/soc-block-ip, soc-kill-session)
+│   ├── generate_webhook_tls.py  # Sinh chứng chỉ TLS X.509 tự ký (SAN IP) cho Webhook HTTPS
+│   ├── setup_wazuh_integration.sh # Cấu hình Webhook trên Wazuh (1 khối duy nhất + TLS + Rule 5403/5715/5902)
+│   ├── setup_lab_guardrails.sh    # Wrapper scripts (soc-block-ip, soc-kill-session theo <user> <ip>)
 │   ├── setup_windows_firewall.ps1 # Mở cổng tường lửa Windows 5000 cho Webhook
 │   ├── benchmark_wazuh.py         # Đánh giá định lượng hiệu năng và độ chính xác (40 kịch bản)
-│   ├── compare_wazuh_vs_agent.py  # So sánh trực tiếp Wazuh mặc định vs AI SOC Agent Hybrid
+│   ├── compare_wazuh_vs_agent.py  # So sánh Playbook cố định (Wazuh) vs AI SOC Agent trên 20 kịch bản
+│   ├── demo_attack_investigation.py # Kịch bản demo toàn trình (live-vm / replay)
 │   └── security_audit.py          # Quét kiểm tra an toàn mã nguồn, chống rò rỉ Secret / Token
-├── app.py                       # Bàn điều khiển tác chiến AI SOC Command Center (Streamlit UI)
+├── docs/DEMO_VIDEO_GUIDE.md     # Hướng dẫn quay video demo
+├── app.py                       # Backend & API điều phối AI SOC Command Center (Streamlit UI)
+├── index.html                   # Giao diện Stitch SOC Cockpit kết nối dữ liệu thực tế từ runs/
 ├── cli.py                       # Giao diện dòng lệnh hợp nhất (Unified CLI)
-├── BAO_CAO_TUAN_3.md            # Báo cáo tiến độ tuần 3
-├── BAO_CAO_TUAN_4.md            # Báo cáo tiến độ tuần 4
-└── BAO_CAO_TUAN_5.md            # Báo cáo tiến độ tuần 5 (Hybrid 2 tầng & Kế hoạch test VM thực tế)
+└── BAO_CAO_TUAN_*.md            # Báo cáo tiến độ từng tuần (3 → 7–8)
 
 ```
 
@@ -235,6 +238,10 @@ SSH_USER=agent_soc
 
 SSH_KEY_PATH=~/.ssh/soc_agent_key
 
+SSH_STRICT_HOST_KEY=true
+
+SSH_KNOWN_HOSTS=~/.ssh/known_hosts
+
 
 
 # Cấu hình Webhook Listener đón nhận Alert từ Wazuh
@@ -244,6 +251,14 @@ WEBHOOK_HOST=192.168.56.1
 WEBHOOK_PORT=5000
 
 WEBHOOK_AUTH_TOKEN=<CHÈN_AUTH_TOKEN_32_BYTES_TẠI_ĐÂY>
+
+WEBHOOK_ALLOWED_IPS=127.0.0.1,192.168.56.101
+
+WEBHOOK_TLS_ENABLED=true
+
+WEBHOOK_TLS_CERT=certs/webhook_cert.pem
+
+WEBHOOK_TLS_KEY=certs/webhook_key.pem
 
 
 
@@ -275,7 +290,7 @@ Mở PowerShell trên máy Windows và chạy:
 
 ```powershell
 
-.venv\Scripts\python.exe cli.py listen --host 192.168.56.1 --port 5000
+.venv\Scripts\python.exe cli.py listen --host 192.168.56.1 --port 5000 --tls --reset-state
 
 ```
 
@@ -310,34 +325,41 @@ Mở cửa sổ PowerShell khác và chạy:
 #### Cách 4: Chạy Toàn Bộ Bộ Kiểm Thử An Toàn & So Sánh Với Wazuh Mặc Định
 
 ```powershell
-# Chạy toàn bộ 65 Unit/Integration tests + 11 Detection rules + Security Audit
+# Chạy toàn bộ 83 Unit/Integration tests + 11 Detection rules + Security Audit
 .venv\Scripts\python.exe cli.py test
 
-# Chạy bảng so sánh định lượng: Wazuh Active Response mặc định vs AI SOC Agent Hybrid
+# So sánh Playbook cố định (Wazuh) vs AI SOC Agent — chỉ Tầng 1 (nhanh)
 .venv\Scripts\python.exe cli.py benchmark-compare
+
+# Chạy Tầng 1 đủ 20 kịch bản + Tầng 2 Ollama thật trên 6 kịch bản đại diện (~8 phút)
+.venv\Scripts\python.exe cli.py benchmark-compare --live-sample
+
+# Thêm Tầng 2 ReAct chạy thật trên Ollama cho toàn bộ 20 kịch bản (lâu, ~30–60 phút)
+.venv\Scripts\python.exe cli.py benchmark-compare --live-llm
+
+# Demo toàn trình (trên 3 máy ảo thật hỗ trợ HTTPS TLS / hoặc replay không cần máy ảo)
+.venv\Scripts\python.exe cli.py demo --mode live-vm --tls
+.venv\Scripts\python.exe cli.py demo --mode replay
 ```
 
 ---
 
-## 🎯 So Sánh Với Wazuh Active Response Mặc Định (Trên Bộ 16 Chuỗi Kịch Bản)
+## 🎯 So Sánh Với Playbook Cố Định (Wazuh Active Response) — 20 Kịch Bản
 
-| Hệ thống | Thời gian quyết định / ngăn chặn | Tỷ lệ chặn nhầm Admin | Tỷ lệ chặn tấn công | Xử lý tấn công nhiều bước | Vị trí chạy LLM |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Wazuh Mặc Định** *(Active Response)* | **18.06 ms** *(nội bộ)* | **40.0%** *(2/5 ca)* | **62.5%** *(5/8)* | **0.0%** *(0/4)* | Không có AI |
-| **AI Agent Cũ** *(Đồng bộ trước khi chặn)* | **15.42 s** *(đợi AI)* | **40.0%** *(2/5 ca)* | **62.5%** *(5/8)* | **0.0%** *(0/4)* | Chạy đồng bộ trước khi chặn |
-| **AI Agent Mới** *(Hybrid 2 Tầng)* | **7.85 ms** *(logic Tầng 1)* | **0.0%** *(0/5 ca)* | **100.0%** *(8/8)* | **100.0%** *(4/4)* | Chạy nền Tầng 2 *(không làm trễ)* |
+Kết quả mới nhất được sinh tự động tại `runs/comparison_table.md` (Tầng 1) và `runs/comparison_table_live.md` (có Tầng 2 LLM thật). Xem phân tích đầy đủ trong [`BAO_CAO_TUAN_7_8.md`](BAO_CAO_TUAN_7_8.md).
 
-*(Ghi chú: Đo trên bộ kịch bản mô phỏng ở chế độ `test_mode`; khi thực thi trên Ubuntu thực tế Tầng 1 cộng thêm ~0.2–0.4s độ trễ SSH UFW.)*
+*Ghi chú phương pháp: Tầng 1 chạy mã thật với UFW ở `test_mode`; Playbook là mô phỏng quy tắc tĩnh của Wazuh; công cụ điều tra trong benchmark trả dữ liệu mô phỏng theo sự kiện của từng kịch bản. Thời gian đầu-cuối thực tế lấy từ log test trên máy ảo.*
 
 ## 🎯 Kiểm Thử Thực Nghiệm Trên Hệ Thống Thật
 
 | STT | Kịch Bản Thử Nghiệm | Thao Tác Thực Hiện | Kết Quả Kỳ Vọng |
 | :---: | :--- | :--- | :--- |
 | **1** | **Bảo trì hệ thống hợp lệ** | Trên Ubuntu gõ: `sudo apt update` | **Fast-Path Triage** xử lý trong **<1ms**, không gọi LLM, không gửi email rác. |
-| **2** | **Tấn công Brute Force SSH** | Từ Kali chạy Hydra nhắm `root@192.168.56.101` | Wazuh kích hoạt **Rule 5712**, Tầng 1 chặn IP UFW tức thì (**<1s**), Tầng 2 LLM phân tích nền & gửi Gmail. |
-| **3** | **Tấn công nhiều bước (Kill-Chain)** | Dò pass 4–5 lần ➔ Login thành công (`5715`) ➔ `sudo su -` | `KillChainCorrelator` nối 3 bước (kể cả khi log sudo thiếu IP), **chặn IP + ngắt phiên SSH**. |
-| **4** | **Admin gõ nhầm mật khẩu (Anti-Lockout)** | `admin_duytien` gõ sai pass 8 lần (`Rule 5763`) với nhịp tay người | **Không tự khóa nhầm Admin (`0%` FP)**, đẩy sang Tầng 2 LLM thẩm định ngữ cảnh. |
-| **5** | **Chống tự khóa & Mở khóa TTL** | Thử chặn IP Host Windows `192.168.56.1` hoặc chờ hết TTL 15 phút | **Policy Engine từ chối 100%** IP quản trị; IP tấn công tự gỡ chặn sau 15 phút. |
+| **2** | **Tấn công Brute Force SSH** | Từ Kali chạy Hydra nhắm `root@192.168.56.101` | Tầng 1 chặn IP UFW sau vài giây (đo tuần 6: ~3–4s từ lúc Wazuh tạo alert), Tầng 2 LLM phân tích nền & gửi Gmail. |
+| **3** | **Admin thật dùng SSH Key + `sudo su -`** | Từ Windows (`192.168.56.1`) `ssh admin_duytien@192.168.56.101` ➔ `sudo su -` | **Trusted Admin Shell Guard** nhận diện phiên SSH Key tin cậy (`0` lần sai), chỉ giám sát hậu kiểm (`DEFER_TO_LLM`), **không chặn & không ngắt phiên**. |
+| **4** | **Tấn công nhiều bước (Kill-Chain)** | Từ Kali (`192.168.56.10`) dò pass 4–5 lần ➔ Login mật khẩu (`5715`) ➔ `sudo su -` | `KillChainCorrelator` nối 3 bước (kể cả khi log sudo thiếu IP), **chặn IP UFW + ngắt phiên SSH**, rồi Tầng 2 ReAct điều tra đa bước. |
+| **5** | **Admin gõ nhầm mật khẩu (Anti-Lockout)** | `admin_duytien` gõ sai pass 8 lần (`Rule 5763`) với nhịp tay người | Không tự khóa nhầm Admin nếu tổng số lần sai ≤ 10 trong 5 phút; đẩy sang Tầng 2 thẩm định. *(Chưa đạt khi test tuần 6 do alert trùng lặp — đã sửa, cần test lại.)* |
+| **6** | **Chống tự khóa & Mở khóa TTL** | Thử chặn IP Host Windows `192.168.56.1` hoặc chờ hết TTL 15 phút | **Policy Engine từ chối 100%** IP quản trị; IP tấn công tự gỡ chặn sau 15 phút. |
 
 
 
@@ -356,6 +378,21 @@ Mở cửa sổ PowerShell khác và chạy:
 3. **Structured Auditability:** 100% quyết định và hành động đều được ghi nhật ký kiểm toán minh bạch tại `runs/action_audit.log` và `runs/audit_trail.jsonl`.
 
 4. **Data Privacy (On-Premises):** Chạy mô hình ngôn ngữ lớn nội bộ qua Ollama, bảo vệ toàn vẹn dữ liệu an ninh mạng của tổ chức.
+
+
+
+---
+
+
+
+## 🚀 Hạn Chế Hiện Tại & Hướng Phát Triển
+
+1. **Tấn công rải mật khẩu phân tán liên-IP (`E1_DISTRIBUTED_BOTNET_SPRAY`):** Bổ sung bộ đếm trượt đa chiều theo `target_user`, dải mạng `/24` và ASN để phát hiện Password Spraying phân tán qua nhiều IP.
+2. **Mở rộng Multi-Endpoint & Đa hệ điều hành:** Định tuyến động công cụ Live Forensics và phản ứng theo `agent.id` / `agent.ip` của Wazuh; hỗ trợ thêm **Windows Event Log (`4624/4625/4672`, Sysmon)** cùng Windows Firewall / `nftables` / EDR API.
+3. **Threat Intelligence & RAG Playbook nội bộ:** Tích hợp tra cứu IOC công cộng có kiểm soát (AbuseIPDB, VirusTotal, MISP nội bộ) và gắn RAG trên quy trình NIST SP 800-61 nội bộ.
+4. **Tối ưu Local LLM & Ca biên gõ nhầm >10 lần (`E3_ADMIN_EXTREME_TYPO_12X`):** Nâng GPU 8–16GB VRAM hoặc LoRA fine-tuning mô hình chuyên biệt JSON ReAct SOC (<15s/ca), kết hợp tín hiệu VPN/SSO/MFA nội bộ để giảm chặn nhầm ở ca biên.
+5. **High Availability & HITL đa kênh cho Production:** Nâng SQLite cục bộ sang **Redis Cluster / PostgreSQL**, bổ sung Kafka/RabbitMQ, **mTLS** qua CA nội bộ và duyệt HITL qua Slack / Teams / Telegram.
+6. **Forensic Snapshot & Host Quarantine hậu xâm nhập:** Chụp nhanh cây tiến trình, socket, `/tmp`, `/dev/shm` trước khi cách ly toàn host hoặc giám sát mức nhân bằng **eBPF** để xử lý tiến trình tách khỏi PTY.
 
 
 

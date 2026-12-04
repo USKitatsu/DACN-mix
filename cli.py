@@ -518,7 +518,11 @@ def cmd_listen(args):
 
         test_mode=args.test_mode,
 
-        blocking=True
+        blocking=True,
+
+        use_tls=getattr(args, "use_tls", None),
+
+        reset_state=getattr(args, "reset_state", False),
 
     )
 
@@ -535,15 +539,27 @@ def cmd_benchmark(args):
 
 def cmd_benchmark_compare(args):
 
-    """Chạy so sánh định lượng: Wazuh Active Response mặc định vs AI SOC Agent Hybrid Mới."""
+    """Chạy so sánh định lượng: Thủ công vs Playbook cố định vs AI SOC Agent ReAct đa bước."""
 
     from scripts.compare_wazuh_vs_agent import run_comparison
 
     run_comparison(
         live_llm=getattr(args, "live_llm", False),
-        llm_sec=getattr(args, "llm_sec", 15.2),
+        live_sample=getattr(args, "live_sample", False),
         verbose=getattr(args, "verbose", False),
     )
+
+
+def cmd_demo(args):
+
+    """Chạy kịch bản Demo toàn trình: tấn công nhiều bước -> Agent tự điều tra ReAct đa bước & xử lý."""
+
+    from scripts.demo_attack_investigation import run_replay_demo, run_live_vm_demo
+
+    if getattr(args, "mode", "replay") == "live-vm":
+        run_live_vm_demo(use_tls=getattr(args, "use_tls", None))
+    else:
+        run_replay_demo(send_real_email=getattr(args, "send_email", False))
 
 def cmd_test_email(args):
 
@@ -654,6 +670,14 @@ def main():
 
     p_listen.add_argument("--test-mode", action="store_true", help="Chế độ kiểm thử (không gọi UFW thật)")
 
+    p_listen.add_argument("--reset-state", action="store_true", help="Xóa trạng thái tương quan Kill-Chain cũ trước khi chạy")
+
+    listen_tls = p_listen.add_mutually_exclusive_group()
+
+    listen_tls.add_argument("--tls", dest="use_tls", action="store_true", default=None, help="Bật HTTPS TLS cho Webhook Server")
+
+    listen_tls.add_argument("--no-tls", dest="use_tls", action="store_false", help="Tắt HTTPS TLS (dùng HTTP)")
+
     p_listen.set_defaults(func=cmd_listen)
 
     # Lệnh: test-email (Kiểm tra kết nối SMTP Gmail)
@@ -738,13 +762,23 @@ def main():
 
     p_cmp = subparsers.add_parser("benchmark-compare", help="So sánh định lượng với Wazuh Active Response mặc định (Thời gian chặn, Tỷ lệ chặn nhầm, Đa bước)")
 
-    p_cmp.add_argument("--live-llm", action="store_true", help="Đo thời gian thực tế với Local Ollama qwen3:4b ở Tầng 2")
+    p_cmp.add_argument("--live-llm", action="store_true", help="Đo thời gian thực tế với Local Ollama qwen3:4b cho toàn bộ 20 kịch bản")
+    p_cmp.add_argument("--live-sample", action="store_true", help="Chạy Tầng 1 đủ 20 kịch bản + Tầng 2 Ollama qwen3:4b thật trên 6 kịch bản đại diện")
 
     p_cmp.add_argument("--llm-sec", type=float, default=15.2, help="Độ trễ LLM tham chiếu của phần cứng (giây)")
 
     p_cmp.add_argument("-v", "--verbose", action="store_true", help="Hiển thị log xử lý chi tiết")
 
     p_cmp.set_defaults(func=cmd_benchmark_compare)
+
+    # Lệnh: demo (Chạy kịch bản Demo toàn trình để trình diễn / quay video)
+    p_demo = subparsers.add_parser("demo", help="Chạy kịch bản Demo toàn trình (tấn công -> Agent điều tra ReAct đa bước & xử lý)")
+    p_demo.add_argument("--mode", choices=["replay", "live-vm"], default="replay", help="replay: chạy với Ollama thật không cần VM; live-vm: nhận alert trực tiếp từ Lab 3 VM")
+    p_demo.add_argument("--send-email", action="store_true", help="Gửi Email thật trong chế độ replay")
+    demo_tls = p_demo.add_mutually_exclusive_group()
+    demo_tls.add_argument("--tls", dest="use_tls", action="store_true", default=None, help="Bật HTTPS TLS khi chạy demo live-vm")
+    demo_tls.add_argument("--no-tls", dest="use_tls", action="store_false", help="Tắt HTTPS TLS khi chạy demo live-vm")
+    p_demo.set_defaults(func=cmd_demo)
 
     args = parser.parse_args()
 

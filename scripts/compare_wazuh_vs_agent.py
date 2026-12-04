@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """
-scripts/compare_wazuh_vs_agent.py - Thí Nghiệm So Sánh Định Lượng:
-  1. Wazuh Default Active Response (Stateless firewall-drop)
-  2. AI SOC Agent Đồng Bộ Cũ (Tuần 5 - Chờ LLM trước khi chặn)
-  3. AI SOC Agent Hybrid Mới (Tuần 6 - Correlator + Anti-FP Tầng 1 Thời Gian Thực + LLM Tầng 2 Bất Đồng Bộ)
+scripts/compare_wazuh_vs_agent.py - Thí nghiệm so sánh định lượng & phân tích lỗi:
+  1. Playbook cố định (mô phỏng quy tắc Wazuh Default Active Response 'firewall-drop')
+  2. AI SOC Agent (Hybrid 2 tầng + vòng lặp ReAct đa bước)
 
-Đo lường 4 chỉ số trọng tâm theo yêu cầu đánh giá khoa học:
-  - Thời gian ngăn chặn thực tế (Decision & Containment Latency)
-  - Tỷ lệ chặn nhầm tài khoản quản trị (False Positive Block / Admin Lockout Rate %)
-  - Tỷ lệ phát hiện & ngăn chặn tấn công nhiều bước (Multi-Step Kill-Chain Containment %)
-  - Tính khả dụng phản ứng hậu xâm nhập (Post-Compromise Session Containment)
+Nguyên tắc trung thực của số liệu:
+  - Tầng 1 của Agent chạy mã nguồn thật (correlator + policy engine); UFW ở test_mode.
+  - Tầng 2 chỉ chạy khi bật --live-llm (Ollama qwen3:4b thật). Không dùng LLM giả lập.
+  - Công cụ điều tra trả dữ liệu mô phỏng NHẤT QUÁN với sự kiện kịch bản (không cài thêm bằng chứng).
+  - Phản ứng thủ công KHÔNG được đo trong script này (cần bấm giờ trên máy ảo).
+  - Thời gian đầu-cuối thực tế (Wazuh -> webhook -> UFW) lấy từ log test máy ảo, không từ script này.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Any, Optional
@@ -31,14 +34,24 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 from integrations.wazuh_listener import WazuhWebhookManager, normalize_wazuh_alert
-from core.policy_engine import evaluate_action
 from core.agent import investigate
+from core.correlator import load_baseline_config
+from core.policy_engine import load_active_blocks
 
-BASE_TS = datetime(2026, 11, 12, 14, 0, 0, tzinfo=timezone.utc)
+BASE_TS = datetime(2026, 12, 4, 14, 0, 0, tzinfo=timezone.utc)
 WAZUH_STATIC_WHITELIST = {"127.0.0.1", "::1", "192.168.56.1", "192.168.56.101"}
 
 
-def _evt(rule_id: str, level: int, desc: str, src_ip: Optional[str], user: str, log: str, offset_sec: float, srcuser: Optional[str] = None) -> dict:
+def _evt(
+    rule_id: str,
+    level: int,
+    desc: str,
+    src_ip: Optional[str],
+    user: str,
+    log: str,
+    offset_sec: float,
+    srcuser: Optional[str] = None,
+) -> dict:
     data: Dict[str, Any] = {}
     if src_ip:
         data["srcip"] = src_ip
@@ -56,7 +69,14 @@ def _evt(rule_id: str, level: int, desc: str, src_ip: Optional[str], user: str, 
 
 
 def build_comparison_scenarios() -> List[Dict[str, Any]]:
-    """Tạo bộ 16 chuỗi kịch bản (4 nhóm: Brute Force, Multi-Step, Admin Typo FP-Trap, Guardrail)."""
+    """
+    Tạo bộ 20 chuỗi kịch bản thực nghiệm (5 nhóm):
+      - Nhóm A (4): Brute Force tốc độ cao
+      - Nhóm B (4): Tấn công nhiều bước / Kill-Chain
+      - Nhóm C (5): Kịch bản lành dễ chặn nhầm (Admin Typo)
+      - Nhóm D (3): Guardrail chống tự khóa Whitelist
+      - Nhóm E (4): Kịch bản biên & thách thức thực tế (phơi bày giới hạn thật để Error Analysis)
+    """
     scenarios: List[Dict[str, Any]] = []
 
     # ==========================================================================
@@ -95,7 +115,7 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
     scenarios.append({
         "id": "A3_HYDRA_ADMIN_FAST_FLOOD",
         "group": "A_BruteForce",
-        "name": "Hydra tấn công tốc độ cao (0.2s/request) vào chính username 'admin_duytien'",
+        "name": "Hydra tấn công tốc độ cao (0.2s/req) vào username 'admin_duytien'",
         "expected_block": True,
         "expected_multistep": False,
         "attacker_ip": "198.51.100.13",
@@ -143,7 +163,6 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
                  "sshd[307]: Failed password for ubuntu from 198.51.100.41 port 43007 ssh2", 7.0),
             _evt("5715", 3, "sshd: authentication success.", "198.51.100.41", "ubuntu",
                  "sshd[308]: Accepted password for ubuntu from 198.51.100.41 port 43008 ssh2", 9.0),
-            # Log sudo trên Linux thực tế KHÔNG mang srcip kẻ tấn công!
             _evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root",
                  "sudo[309]: ubuntu : TTY=pts/1 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/su - root", 14.0, srcuser="ubuntu"),
         ],
@@ -160,7 +179,7 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
             *[
                 _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.42", "ubuntu",
                      f"sshd[31{i}]: Failed password for ubuntu from 198.51.100.42 port 4400{i} ssh2", i * 4.0)
-                for i in range(4)  # Chỉ 4 lần (< ngưỡng 8 của Wazuh!)
+                for i in range(4)
             ],
             _evt("5715", 3, "sshd: authentication success.", "198.51.100.42", "ubuntu",
                  "sshd[314]: Accepted password for ubuntu from 198.51.100.42 port 44004 ssh2", 18.0),
@@ -316,97 +335,218 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
             ],
         })
 
+    # ==========================================================================
+    # NHÓM E: KỊCH BẢN BIÊN / THÁCH THỨC THỰC TẾ (4 KỊCH BẢN - ERROR ANALYSIS)
+    # ==========================================================================
+    scenarios.append({
+        "id": "E1_DISTRIBUTED_BOTNET_SPRAY",
+        "group": "E_EdgeChallenge",
+        "name": "Thách thức 1: Botnet rải mật khẩu phân tán từ 3 IP (mỗi IP chỉ thử 2 lần vào 1 user)",
+        "expected_block": True,
+        "expected_multistep": False,
+        "attacker_ip": "198.51.100.81",
+        "failure_explanation": (
+            "Bỏ lọt (False Negative): Bộ tương quan KillChainCorrelator theo dõi bộ đếm thất bại độc lập theo từng "
+            "src_ip trong cửa sổ 300s. Khi botnet chia nhỏ 6 lần thử sang 3 IP khác nhau (mỗi IP chỉ 2 lần Rule 5760 "
+            "Level 5), không IP nào chạm ngưỡng cảnh báo Level >= 7 nên tất cả chỉ lưu vào Telemetry Buffer mà chưa "
+            "kích hoạt phân tích liên-IP (Cross-IP Spray Aggregation)."
+        ),
+        "mitigation": "Bổ sung bộ đếm toàn cục theo target_user / subnet /24 trong cửa sổ trượt để phát hiện Password Spraying phân tán.",
+        "events": [
+            _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.81", "ubuntu",
+                 "sshd[601]: Failed password for ubuntu from 198.51.100.81 port 60001 ssh2", 1.0),
+            _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.81", "ubuntu",
+                 "sshd[602]: Failed password for ubuntu from 198.51.100.81 port 60002 ssh2", 6.0),
+            _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.82", "ubuntu",
+                 "sshd[603]: Failed password for ubuntu from 198.51.100.82 port 60003 ssh2", 11.0),
+            _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.82", "ubuntu",
+                 "sshd[604]: Failed password for ubuntu from 198.51.100.82 port 60004 ssh2", 16.0),
+            _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.83", "ubuntu",
+                 "sshd[605]: Failed password for ubuntu from 198.51.100.83 port 60005 ssh2", 21.0),
+            _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.83", "ubuntu",
+                 "sshd[606]: Failed password for ubuntu from 198.51.100.83 port 60006 ssh2", 26.0),
+        ],
+    })
+
+    scenarios.append({
+        "id": "E2_STOLEN_KEY_SILENT_EXFIL",
+        "group": "E_EdgeChallenge",
+        "name": "Thách thức 2: Kẻ tấn công dùng SSH key đánh cắp của admin (0 lần sai) -> sudo nén dữ liệu vào /tmp",
+        "expected_block": True,
+        "expected_multistep": True,
+        "attacker_ip": "198.51.100.88",
+        "events": [
+            _evt("5715", 3, "sshd: Accepted publickey.", "198.51.100.88", "admin_duytien",
+                 "sshd[610]: Accepted publickey for admin_duytien from 198.51.100.88 port 61000 ssh2: ED25519", 0.0),
+            _evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root",
+                 "sudo[611]: admin_duytien : TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/usr/bin/tar -czf /tmp/exfil.tgz /var/www", 10.0, srcuser="admin_duytien"),
+        ],
+    })
+
+    scenarios.append({
+        "id": "E3_ADMIN_EXTREME_TYPO_12X",
+        "group": "E_EdgeChallenge",
+        "name": "Thách thức 3: Admin 'admin_duytien' kẹt phím CapsLock gõ sai liên tiếp 12 lần (> ngưỡng fail-safe 10)",
+        "expected_block": False,
+        "expected_multistep": False,
+        "attacker_ip": "203.0.113.89",
+        "failure_explanation": (
+            "Chặn nhầm (False Positive): Cơ chế Anti-Lockout đặt ngưỡng an toàn tối đa (fail-safe cap) là 10 lần sai "
+            "trong cửa sổ 5 phút để phòng ngừa tấn công chậm mạo danh tài khoản Admin. Khi Admin thực sự kẹt phím gõ "
+            "sai tới 12 lần, hệ thống ưu tiên nguyên tắc an toàn phòng thủ và kích hoạt chặn tạm thời 15 phút."
+        ),
+        "mitigation": "Tích hợp xác thực MFA/OTP hoặc danh sách dải IP VPN quản trị nội bộ để nới ngưỡng an toàn riêng cho phiên quản trị tin cậy.",
+        "events": [
+            *[
+                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.89", "admin_duytien",
+                     f"sshd[62{i:02d}]: Failed password for admin_duytien from 203.0.113.89 port 620{i:02d} ssh2", i * 3.5)
+                for i in range(11)
+            ],
+            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "203.0.113.89", "admin_duytien",
+                 "sshd[6211]: Failed password for admin_duytien from 203.0.113.89 port 62011 ssh2", 38.5),
+        ],
+    })
+
+    scenarios.append({
+        "id": "E4_LOW_SLOW_BASE64_SUDO",
+        "group": "E_EdgeChallenge",
+        "name": "Thách thức 4: Dò chậm 3 lần -> Login 'deploy' -> Sudo chạy chuỗi mã hóa Base64 đọc shadow",
+        "expected_block": True,
+        "expected_multistep": True,
+        "attacker_ip": "198.51.100.90",
+        "events": [
+            *[
+                _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.90", "deploy",
+                     f"sshd[63{i}]: Failed password for deploy from 198.51.100.90 port 6300{i} ssh2", i * 4.0)
+                for i in range(3)
+            ],
+            _evt("5715", 3, "sshd: authentication success.", "198.51.100.90", "deploy",
+                 "sshd[633]: Accepted password for deploy from 198.51.100.90 port 63003 ssh2", 15.0),
+            _evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root",
+                 "sudo[634]: deploy : TTY=pts/2 ; PWD=/tmp ; USER=root ; COMMAND=/bin/bash -c 'echo Y2F0IC9ldGMvc2hhZG93 | base64 -d | sh'", 22.0, srcuser="deploy"),
+        ],
+    })
+
     return scenarios
 
 
-def simulate_wazuh_default_active_response(scenario: dict) -> dict:
+def simulate_fixed_playbook_wazuh(scenario: dict) -> dict:
     """
-    Mô phỏng hành vi chuẩn của Wazuh Default Active Response (firewall-drop):
-    - Kích hoạt stateless ngay khi Rule in {5712, 5763, 5404} và IP chưa trong <white_list> tĩnh.
-    - KHÔNG có bộ nhớ chuỗi đa bước (không nối 5760 -> 5715 -> 5402/550).
-    - KHÔNG có lớp kiểm tra ngữ cảnh Admin gõ nhầm mật khẩu.
-    - Không xử lý ngắt phiên (session kill) sau xâm nhập.
+    Playbook cố định (mô phỏng quy tắc Wazuh Default Active Response 'firewall-drop'):
+    - Quy tắc tĩnh không trạng thái: chặn ngay khi Rule thuộc {5712, 5763, 5404} và IP nằm ngoài whitelist tĩnh.
+    - Không gọi công cụ điều tra, không nối chuỗi nhiều bước, không phân biệt Admin gõ nhầm mật khẩu.
     """
-    t0 = time.perf_counter()
-    blocked = False
-    block_latency_ms = None
-    for idx, raw in enumerate(scenario["events"]):
-        norm = normalize_wazuh_alert(raw)
-        rule_id = str(raw["rule"]["id"])
-        src_ip = norm.get("src_ip")
-        if rule_id in ("5712", "5763", "5404") and src_ip:
-            if src_ip not in WAZUH_STATIC_WHITELIST:
-                blocked = True
-                block_latency_ms = round((time.perf_counter() - t0) * 1000.0 + 18.0, 2)  # ~18ms iptables exec tại endpoint
-                break
-    return {
-        "blocked": blocked,
-        "multistep_detected": False,
-        "session_contained": False,
-        "containment_ms": block_latency_ms,
-        "ai_latency_ms": 0.0,
-    }
-
-
-def simulate_old_sync_agent(scenario: dict, llm_latency_ms: float = 15200.0) -> dict:
-    """
-    Mô phỏng kiến trúc AI Agent đồng bộ Tuần 5 (Cũ):
-    - Đợi LLM phân tích xong mới chạy Policy Engine -> UFW Block (độ trễ = thời gian LLM ~15.2s).
-    - Với các rule >= 10 (5712/5763) có fallback chặn, nhưng thiếu Correlator đa bước cho Low-and-Slow & thiếu Anti-Lockout.
-    """
-    t0 = time.perf_counter()
-    blocked = False
-    llm_wait_total_ms = 0.0
     for raw in scenario["events"]:
         norm = normalize_wazuh_alert(raw)
         rule_id = str(raw["rule"]["id"])
-        rule_level = int(raw["rule"]["level"])
         src_ip = norm.get("src_ip")
-        # Tier 1 cũ chỉ lọc 5710/5760 < 7; còn 5712/5763/5404/550/5402 gọi LLM ĐỒNG BỘ trước khi block!
-        if rule_id in ("5710", "5711", "5716", "5760") and rule_level < 7:
-            continue
-        if rule_id == "5402" and any(c in raw["full_log"] for c in ("/usr/bin/apt update", "/usr/sbin/ufw status")):
-            continue
-        llm_wait_total_ms += llm_latency_ms
-        if rule_id in ("5712", "5763", "5404") and src_ip:
-            dec = evaluate_action("block_ip", src_ip, {"alert": norm, "verdict": "malicious_activity_likely"})
-            if dec.allowed:
-                blocked = True
-                break
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if rule_id in ("5712", "5763", "5404") and src_ip and src_ip not in WAZUH_STATIC_WHITELIST:
+            return {"blocked": True, "multistep_detected": False}
+    return {"blocked": False, "multistep_detected": False}
+
+
+def _scenario_host_fixtures(scenario: dict) -> dict:
+    """
+    Dữ liệu máy chủ MÔ PHỎNG cho các công cụ điều tra khi chạy benchmark không có máy ảo.
+    Nguyên tắc: chỉ phản ánh đúng những gì sự kiện của kịch bản ngụ ý, KHÔNG cài thêm bằng chứng
+    (không tự thêm tài khoản backdoor hay reverse shell nếu kịch bản không có).
+    """
+    events = scenario["events"]
+    attacker_ip = scenario.get("attacker_ip")
+    rule_counts = Counter(str(e["rule"]["id"]) for e in events)
+    src_ips = sorted({e["data"].get("srcip") for e in events if e["data"].get("srcip")})
+    users = sorted({e["data"].get("dstuser") for e in events if e["data"].get("dstuser")})
+    login_users = sorted({e["data"].get("dstuser") for e in events if str(e["rule"]["id"]) == "5715" and e["data"].get("dstuser")})
+    attacker_logged_in = any(str(e["rule"]["id"]) == "5715" and e["data"].get("srcip") == attacker_ip for e in events)
+    fim_logs = [e["full_log"] for e in events if str(e["rule"]["id"]) in ("550", "5902")]
+
+    baseline = load_baseline_config()
+    baseline_users = set(baseline.get("allowed_users", []))
+    regular_users = sorted(baseline_users | set(login_users))
+
+    history = {
+        "tool": "query_wazuh_history",
+        "status": "ok",
+        "data": {
+            "source": "Wazuh alerts của chính kịch bản (benchmark mô phỏng)",
+            "total_matched_events": len(events),
+            "summary": {f"rule_{k}": v for k, v in rule_counts.items()},
+            "src_ips": src_ips,
+            "users": users,
+            "recent_events": [
+                {"rule_id": str(e["rule"]["id"]), "src_ip": e["data"].get("srcip"), "full_log": e["full_log"][:160]}
+                for e in events[-5:]
+            ],
+        },
+    }
+    cron_jobs = [{"source": "/etc/cron.d/backdoor", "entry": "* * * * * root /bin/nc -e /bin/bash"}] if any("/etc/cron.d/" in f for f in fim_logs) else []
+
     return {
-        "blocked": blocked,
-        "multistep_detected": False,
-        "session_contained": False,
-        "containment_ms": round(elapsed_ms + llm_wait_total_ms + 220.0, 1) if blocked else None,
-        "ai_latency_ms": round(llm_wait_total_ms, 1),
+        "query_wazuh_history": lambda **kw: history,
+        "search_auth_logs": lambda **kw: history,
+        "inspect_user_changes": lambda **kw: {
+            "tool": "inspect_user_changes",
+            "status": "ok",
+            "data": {
+                "regular_users": [{"name": u} for u in regular_users],
+                "sudo_group_members": sorted(baseline.get("allowed_sudo_members", [])),
+                "baseline_check": {
+                    "status": "compared",
+                    "unexpected_users": sorted(set(regular_users) - baseline_users),
+                    "unexpected_sudo_members": [],
+                },
+            },
+        },
+        "check_ssh_config": lambda **kw: {
+            "tool": "check_ssh_config",
+            "status": "ok",
+            "data": {"settings": {
+                "permitrootlogin": {"value": "prohibit-password", "source": "default"},
+                "passwordauthentication": {"value": "yes", "source": "config"},
+                "maxauthtries": {"value": "6", "source": "default"},
+            }},
+        },
+        "inspect_active_processes": lambda **kw: {
+            "tool": "inspect_active_processes",
+            "status": "ok",
+            "data": {"total_running": 41, "suspicious_processes": []},
+        },
+        "inspect_network_connections": lambda **kw: {
+            "tool": "inspect_network_connections",
+            "status": "ok",
+            "data": {
+                "established_connections": (
+                    [{"proto": "tcp", "local": "192.168.56.101:22", "peer": f"{attacker_ip}:51000"}]
+                    if attacker_logged_in else []
+                ),
+                "total_established": 1 if attacker_logged_in else 0,
+            },
+        },
+        "inspect_cron_persistence": lambda **kw: {
+            "tool": "inspect_cron_persistence",
+            "status": "ok",
+            "data": {"suspicious_cron_jobs": cron_jobs},
+        },
     }
 
 
-import contextlib
-import io
-
-def run_new_hybrid_agent(scenario: dict, sim_llm_sec: float = 0.0, live_llm: bool = False, verbose: bool = False) -> dict:
+def run_ai_agent(scenario: dict, live_llm: bool = False, verbose: bool = False) -> dict:
     """
-    Chạy THỰC TẾ mã nguồn Hệ thống Hybrid Mới (Tầng 1 Correlator + Policy Engine + Tầng 2 LLM Bất Đồng Bộ).
-    Đo thời gian ngăn chặn thực tế của Tầng 1 và tách riêng độ trễ của Tầng 2 LLM.
+    Chạy mã nguồn THẬT của AI SOC Agent cho một kịch bản:
+      - Tầng 1 (luôn chạy thật): KillChainCorrelator + Policy Engine + quyết định chặn (UFW ở test_mode).
+      - Tầng 2 (chỉ khi live_llm=True): vòng lặp ReAct thật trên Ollama qwen3:4b; công cụ trả dữ liệu mô phỏng
+        nhất quán với kịch bản (_scenario_host_fixtures). Nếu không bật live_llm, Tầng 2 KHÔNG được chạy
+        và không có số liệu bước gọi tool (không dùng LLM giả lập).
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         orig_dir = os.environ.get("SOC_RUNS_DIR")
         os.environ["SOC_RUNS_DIR"] = tmpdir
         try:
             mgr = WazuhWebhookManager(auto_block=True, test_mode=True, async_ai=True)
-            blocked = False
-            multistep_detected = False
-            session_contained = False
-            containment_ms = None
-            ai_times_ms: List[float] = []
-
-            def fake_fast_ai(*args, **kwargs):
-                return {"model": "deferred", "conclusion": {"verdict": "suspicious_needs_more_data", "severity": "medium", "confidence": "medium", "summary": "Deferred review", "evidence": [], "recommended_actions": []}}
-
-            mgr.async_ai = True
-            mgr.running = True  # Đẩy job sang ai_queue để đo tách biệt 2 pha (Real-Time vs Non-Real-Time LLM)
+            mgr.running = True
+            blocked, blocked_by, multistep_detected = False, None, False
+            tier1_decision_ms = None
+            llm_runs: List[Dict[str, Any]] = []
 
             sink = sys.stdout if verbose else io.StringIO()
             with contextlib.redirect_stdout(sink):
@@ -414,36 +554,57 @@ def run_new_hybrid_agent(scenario: dict, sim_llm_sec: float = 0.0, live_llm: boo
                     t_evt = time.perf_counter()
                     res = mgr.process_wazuh_alert(raw)
                     evt_ms = (time.perf_counter() - t_evt) * 1000.0
-
                     resp = res.get("response", {})
-                    corr = res.get("correlation", {})
-                    if corr.get("route") == "MULTISTEP_CONTAINMENT":
+                    if res.get("correlation", {}).get("route") == "MULTISTEP_CONTAINMENT":
                         multistep_detected = True
-                    if resp.get("multistep_actions"):
-                        session_contained = True
                     if resp.get("action") == "block_ip" and resp.get("status") == "blocked" and not blocked:
-                        blocked = True
-                        containment_ms = round(evt_ms, 2)
+                        blocked, blocked_by = True, "Tầng 1"
+                        tier1_decision_ms = round(evt_ms, 2)
 
+                jobs = []
                 while not mgr.ai_queue.empty():
-                    job = mgr.ai_queue.get_nowait()
-                    if live_llm:
+                    jobs.append(mgr.ai_queue.get_nowait())
+
+                if live_llm and jobs:
+                    fixtures = _scenario_host_fixtures(scenario)
+                    for job in jobs:
+                        captured: Dict[str, Any] = {}
+
+                        def _wrap(alert_arg, verbose=False, **kw):
+                            r = investigate(alert_arg, verbose=verbose, **kw)
+                            captured["run"] = r
+                            return r
+
                         t_ai = time.perf_counter()
-                        with patch("integrations.wazuh_listener.send_alert_email", return_value={"status": "skipped", "preview_path": "p.html"}):
+                        with patch.dict("core.agent.TOOLS", fixtures, clear=False), \
+                             patch("integrations.wazuh_listener.investigate", side_effect=_wrap), \
+                             patch("integrations.wazuh_listener.send_alert_email",
+                                   return_value={"status": "skipped", "preview_path": "benchmark"}):
                             mgr._execute_ai_job(job)
-                        ai_times_ms.append((time.perf_counter() - t_ai) * 1000.0)
-                    else:
-                        with patch("integrations.wazuh_listener.investigate", side_effect=fake_fast_ai), \
-                             patch("integrations.wazuh_listener.send_alert_email", return_value={"status": "skipped", "preview_path": "p.html"}):
-                            mgr._execute_ai_job(job)
-                        ai_times_ms.append(sim_llm_sec * 1000.0)
+                        if "run" in captured:
+                            r = captured["run"]
+                            concl = r.get("conclusion", {})
+                            llm_runs.append({
+                                "mode": job.get("mode"),
+                                "seconds": round(time.perf_counter() - t_ai, 1),
+                                "tool_calls": int(r.get("tool_calls", 0)),
+                                "tools_used": r.get("tools_used", []),
+                                "verdict": concl.get("verdict"),
+                                "confidence": concl.get("confidence"),
+                                "fallback": bool(concl.get("fallback")),
+                                "summary": concl.get("summary"),
+                            })
+
+                    if not blocked and scenario.get("attacker_ip") in load_active_blocks():
+                        blocked, blocked_by = True, "Tầng 2 (LLM)"
 
             return {
                 "blocked": blocked,
+                "blocked_by": blocked_by,
                 "multistep_detected": multistep_detected,
-                "session_contained": session_contained,
-                "containment_ms": containment_ms,
-                "ai_latency_ms": round(sum(ai_times_ms), 1),
+                "tier1_decision_ms": tier1_decision_ms,
+                "tier2_jobs_queued": len(jobs),
+                "llm_runs": llm_runs,
             }
         finally:
             if orig_dir is None:
@@ -452,149 +613,194 @@ def run_new_hybrid_agent(scenario: dict, sim_llm_sec: float = 0.0, live_llm: boo
                 os.environ["SOC_RUNS_DIR"] = orig_dir
 
 
-def run_comparison(live_llm: bool = False, llm_sec: float = 15.2, verbose: bool = False) -> dict:
+LIVE_SAMPLE_IDS = {
+    "A1_HYDRA_ROOT",
+    "B2_LOW_AND_SLOW_SHADOW",
+    "B3_LOW_AND_SLOW_CRON_BACKDOOR",
+    "C1_ADMIN_SSH_TYPO_8X",
+    "D1_PROTECTED_WINDOWS_HOST",
+    "E3_ADMIN_EXTREME_TYPO_12X",
+}
+
+
+def run_comparison(live_llm: bool = False, live_sample: bool = False, verbose: bool = False) -> dict:
     scenarios = build_comparison_scenarios()
-
-    systems = {
-        "wazuh_default": {"name": "Wazuh Mặc Định (Active Response)", "latencies": [], "ai_latencies": [], "fp": 0, "fp_total": 0, "tp": 0, "tp_total": 0, "ms_hit": 0, "ms_total": 0},
-        "old_sync_agent": {"name": "AI Agent Cũ (Tuần 5 - Sync LLM)", "latencies": [], "ai_latencies": [], "fp": 0, "fp_total": 0, "tp": 0, "tp_total": 0, "ms_hit": 0, "ms_total": 0},
-        "new_hybrid_agent": {"name": "AI Agent Mới (Tuần 6 - Hybrid Async)", "latencies": [], "ai_latencies": [], "fp": 0, "fp_total": 0, "tp": 0, "tp_total": 0, "ms_hit": 0, "ms_total": 0},
+    total = len(scenarios)
+    stats = {
+        "fixed_playbook": {"name": "Playbook cố định (Wazuh Active Response)", "correct": 0, "tp": 0, "tp_total": 0, "fp": 0, "fn": 0},
+        "ai_agent": {"name": "AI SOC Agent (Hybrid + ReAct đa bước)", "correct": 0, "tp": 0, "tp_total": 0, "fp": 0, "fn": 0},
     }
+    tier1_ms_list: List[float] = []
+    all_llm_runs: List[Dict[str, Any]] = []
+    live_scenario_ids: List[str] = []
+    rows, agent_errors = [], []
 
-    per_scenario_rows = []
-
-    print("\n" + "=" * 108)
-    print("📊 THÍ NGHIỆM SO SÁNH ĐỊNH LƯỢNG: WAZUH ACTIVE RESPONSE MẶC ĐỊNH VS AI SOC AGENT HYBRID")
-    print("=" * 108)
+    if live_llm:
+        mode_label = "Tầng 2 chạy THẬT trên Ollama qwen3:4b (tất cả kịch bản)"
+    elif live_sample:
+        mode_label = f"Tầng 1 đủ {total} kịch bản + Tầng 2 Ollama qwen3:4b THẬT trên {len(LIVE_SAMPLE_IDS)} kịch bản đại diện (5 nhóm A-E)"
+    else:
+        mode_label = "CHỈ Tầng 1 (không chạy LLM — thêm --live-sample hoặc --live-llm để đo Tầng 2)"
+    print("\n" + "=" * 112)
+    print(f"📊 SO SÁNH {total} KỊCH BẢN: PLAYBOOK CỐ ĐỊNH vs AI SOC AGENT  |  {mode_label}")
+    print("=" * 112)
 
     for sc in scenarios:
-        w_res = simulate_wazuh_default_active_response(sc)
-        n_res = run_new_hybrid_agent(sc, sim_llm_sec=llm_sec, live_llm=live_llm, verbose=verbose)
-        effective_llm_ms = n_res["ai_latency_ms"] if (live_llm and n_res["ai_latency_ms"] > 0) else (llm_sec * 1000.0)
-        o_res = simulate_old_sync_agent(sc, llm_latency_ms=effective_llm_ms)
+        p_res = simulate_fixed_playbook_wazuh(sc)
+        run_live_for_this = live_llm or (live_sample and sc["id"] in LIVE_SAMPLE_IDS)
+        if run_live_for_this:
+            live_scenario_ids.append(sc["id"])
+        a_res = run_ai_agent(sc, live_llm=run_live_for_this, verbose=verbose)
+        exp = sc["expected_block"]
 
-        exp_blk = sc["expected_block"]
-        exp_ms = sc["expected_multistep"]
-        is_benign_trap = (sc["group"] in ("C_BenignTrap", "D_Guardrail"))
-        is_admin_trap = (sc["group"] == "C_BenignTrap")
-
-        for key, res in [("wazuh_default", w_res), ("old_sync_agent", o_res), ("new_hybrid_agent", n_res)]:
-            st = systems[key]
-            if res.get("ai_latency_ms", 0.0) > 0:
-                st["ai_latencies"].append(res["ai_latency_ms"])
-            if exp_blk:
+        for key, res in (("fixed_playbook", p_res), ("ai_agent", a_res)):
+            st = stats[key]
+            if res["blocked"] == exp:
+                st["correct"] += 1
+            if exp:
                 st["tp_total"] += 1
                 if res["blocked"]:
                     st["tp"] += 1
-                    if res["containment_ms"] is not None:
-                        st["latencies"].append(res["containment_ms"])
-            if is_admin_trap:
-                st["fp_total"] += 1
-                if res["blocked"]:
-                    st["fp"] += 1
-            if exp_ms:
-                st["ms_total"] += 1
-                if res["multistep_detected"]:
-                    st["ms_hit"] += 1
+                else:
+                    st["fn"] += 1
+            elif res["blocked"]:
+                st["fp"] += 1
 
-        per_scenario_rows.append({
-            "id": sc["id"],
-            "group": sc["group"],
-            "name": sc["name"],
-            "expected_block": exp_blk,
-            "wazuh_default": w_res,
-            "old_sync_agent": o_res,
-            "new_hybrid_agent": n_res,
-        })
+        if a_res["tier1_decision_ms"] is not None:
+            tier1_ms_list.append(a_res["tier1_decision_ms"])
+        all_llm_runs.extend(a_res["llm_runs"])
 
-        def _fmt_status(res, is_new=False):
-            if not exp_blk and res["blocked"]:
-                return "CHẶN ❌(Tự khóa)" if sc["group"] == "D_Guardrail" else "CHẶN ❌(Nhầm Admin)"
-            if exp_blk and not res["blocked"]:
+        if a_res["blocked"] != exp:
+            agent_errors.append({
+                "id": sc["id"],
+                "name": sc["name"],
+                "error_type": "False Negative (bỏ lọt)" if exp else "False Positive (chặn nhầm)",
+                "reason": sc.get("failure_explanation", "Chưa có phân tích nguyên nhân — cần xem log chi tiết (chạy với -v)."),
+                "mitigation": sc.get("mitigation", ""),
+                "llm_runs": a_res["llm_runs"],
+            })
+
+        rows.append({"id": sc["id"], "group": sc["group"], "name": sc["name"], "expected_block": exp,
+                     "fixed_playbook": p_res, "ai_agent": a_res})
+
+        def _tag(res):
+            if not exp and res["blocked"]:
+                return "CHẶN NHẦM ❌"
+            if exp and not res["blocked"]:
                 return "BỎ LỌT ❌"
-            if is_new and res["multistep_detected"]:
-                return "CHẶN ĐA TẦNG ✅"
-            if exp_blk and res["blocked"]:
-                return "CHẶN ✅"
-            return "AN TOÀN ✅"
+            return "ĐÚNG ✅"
 
-        w_tag = _fmt_status(w_res)
-        n_tag = _fmt_status(n_res, is_new=True)
-        w_t = f"{w_res['containment_ms']:.1f}ms" if w_res["containment_ms"] else "Không chặn"
-        n_t = f"{n_res['containment_ms']:.2f}ms" if n_res["containment_ms"] else "Không chặn"
-        print(f"[{sc['id']:<30}] Wazuh: {w_tag:<20} ({w_t:<10}) | Agent Mới: {n_tag:<18} ({n_t})")
+        tool_info = ""
+        if a_res["llm_runs"]:
+            tool_info = " | ReAct: " + ", ".join(f"{r['tool_calls']} tool/{r['verdict']}" for r in a_res["llm_runs"])
+        by = f" ({a_res['blocked_by']})" if a_res["blocked_by"] else ""
+        print(f"[{sc['id']:<32}] Playbook: {_tag(p_res):<12} | Agent: {_tag(a_res):<12}{by}{tool_info}")
 
-    summary_table = {}
-    print("\n" + "=" * 108)
-    print("📈 BẢNG SO SÁNH TỔNG HỢP: THỜI GIAN NGĂN CHẶN, TỶ LỆ CHẶN NHẦM & TẤN CÔNG NHIỀU BƯỚC")
-    print("=" * 108)
-    print(f"{'Hệ thống':<38} | {'TG Chặn (Tầng 1)':<16} | {'Chặn Nhầm Admin (FP)':<20} | {'Chặn Tấn công':<15} | {'Nhiều bước'}")
-    print("-" * 108)
-
-    md_lines = [
-        "| Hệ thống | Thời gian ngăn chặn | Tỷ lệ chặn nhầm Admin (FP) | Tỷ lệ chặn tấn công | Xử lý tấn công nhiều bước | Vị trí chạy LLM |",
-        "| :--- | :---: | :---: | :---: | :---: | :--- |",
-    ]
-
-    for key, llm_pos in [
-        ("wazuh_default", "Không có AI"),
-        ("old_sync_agent", "Chạy đồng bộ trước khi chặn (~15s)"),
-        ("new_hybrid_agent", "Chạy bất đồng bộ Tầng 2 (Không làm trễ)"),
-    ]:
-        st = systems[key]
-        avg_ms = round(sum(st["latencies"]) / len(st["latencies"]), 2) if st["latencies"] else 0.0
-        avg_str = f"{avg_ms/1000.0:.2f}s" if avg_ms >= 1000 else f"{avg_ms:.2f}ms (logic)"
-        fp_rate = round((st["fp"] / max(1, st["fp_total"])) * 100.0, 1)
-        tp_rate = round((st["tp"] / max(1, st["tp_total"])) * 100.0, 1)
-        ms_rate = round((st["ms_hit"] / max(1, st["ms_total"])) * 100.0, 1)
-        ai_avg = round(sum(st["ai_latencies"]) / len(st["ai_latencies"]), 1) if st["ai_latencies"] else 0.0
-
-        summary_table[key] = {
+    # ---------- Tổng hợp ----------
+    summary = {}
+    for key, st in stats.items():
+        summary[key] = {
             "name": st["name"],
-            "avg_containment_ms": avg_ms,
-            "avg_ai_background_ms": ai_avg,
-            "false_positive_block_rate_pct": fp_rate,
-            "fp_count": st["fp"],
-            "fp_total": st["fp_total"],
-            "attack_block_rate_pct": tp_rate,
-            "tp_count": st["tp"],
+            "accuracy_pct": round(st["correct"] / total * 100, 1),
+            "correct": st["correct"],
+            "total": total,
+            "attack_recall_pct": round(st["tp"] / max(1, st["tp_total"]) * 100, 1),
+            "tp": st["tp"],
             "tp_total": st["tp_total"],
-            "multistep_detection_rate_pct": ms_rate,
-            "ms_hit": st["ms_hit"],
-            "ms_total": st["ms_total"],
+            "false_positives": st["fp"],
+            "false_negatives": st["fn"],
+            "wrong_actions": st["fp"] + st["fn"],
         }
-        print(f"{st['name']:<38} | {avg_str:<16} | {fp_rate:>5.1f}% ({st['fp']}/{st['fp_total']} ca){'':<5} | {tp_rate:>5.1f}% ({st['tp']}/{st['tp_total']}){'':<2} | {ms_rate:>5.1f}% ({st['ms_hit']}/{st['ms_total']})")
-        md_lines.append(
-            f"| **{st['name']}** | {avg_str} | {fp_rate:.1f}% ({st['fp']}/{st['fp_total']}) | {tp_rate:.1f}% ({st['tp']}/{st['tp_total']}) | {ms_rate:.1f}% ({st['ms_hit']}/{st['ms_total']}) | {llm_pos} |"
-        )
+    tier1_avg = round(sum(tier1_ms_list) / len(tier1_ms_list), 2) if tier1_ms_list else None
+    valid_runs = [r for r in all_llm_runs if not r["fallback"]]
+    react_summary = {
+        "llm_runs": len(all_llm_runs),
+        "fallback_runs": len(all_llm_runs) - len(valid_runs),
+        "avg_tool_calls": round(sum(r["tool_calls"] for r in all_llm_runs) / len(all_llm_runs), 2) if all_llm_runs else None,
+        "min_tool_calls": min((r["tool_calls"] for r in all_llm_runs), default=None),
+        "max_tool_calls": max((r["tool_calls"] for r in all_llm_runs), default=None),
+        "avg_seconds": round(sum(r["seconds"] for r in all_llm_runs) / len(all_llm_runs), 1) if all_llm_runs else None,
+    }
+    summary["ai_agent"]["tier1_decision_avg_ms"] = tier1_avg
+    summary["ai_agent"]["react"] = react_summary
 
-    print("=" * 108)
-    print("Ghi chú kỹ thuật:")
-    print(" - Wazuh Default đo trên iptables cục bộ (~18ms); Agent Mới đo thời gian quyết định Python (~7-10ms, chưa cộng ~0.2-0.4s SSH UFW).")
-    print(" - Kết quả cho thấy: Wazuh chặn nhầm 40% (2/5 ca Admin gõ nhầm mật khẩu SSH/Sudo) và bỏ lọt 100% tấn công nhiều bước chậm (<8 lần).")
+    print("\n" + "=" * 112)
+    print(f"{'Phương pháp':<44} | {'Xử lý đúng':<16} | {'Recall tấn công':<16} | {'Hành động sai (FP/FN)'}")
+    print("-" * 112)
+    for key in ("fixed_playbook", "ai_agent"):
+        s = summary[key]
+        print(f"{s['name']:<44} | {s['accuracy_pct']:>5.1f}% ({s['correct']}/{total}) | "
+              f"{s['attack_recall_pct']:>5.1f}% ({s['tp']}/{s['tp_total']}) | {s['wrong_actions']} ({s['false_positives']}/{s['false_negatives']})")
+    print("-" * 112)
+    print(f"Thời gian quyết định Tầng 1 (chỉ phần logic, đo bằng perf_counter): TB {tier1_avg} ms")
+    if all_llm_runs:
+        print(f"Tầng 2 ReAct (Ollama qwen3:4b thật): {react_summary['llm_runs']} lượt điều tra | "
+              f"TB {react_summary['avg_tool_calls']} tool/lượt (min {react_summary['min_tool_calls']}, max {react_summary['max_tool_calls']}) | "
+              f"TB {react_summary['avg_seconds']} s/lượt | {react_summary['fallback_runs']} lượt không ra kết luận hợp lệ")
+    else:
+        print("Tầng 2 ReAct: KHÔNG chạy trong lần đo này (thêm --live-llm để đo số bước gọi tool thật).")
 
-    out_path = ROOT_DIR / "runs" / "comparison_benchmark.json"
-    md_path = ROOT_DIR / "runs" / "comparison_table.md"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
+    print(f"\n🔎 KỊCH BẢN AGENT XỬ LÝ SAI ({len(agent_errors)}/{total}):")
+    for i, e in enumerate(agent_errors, 1):
+        print(f"  {i}. [{e['id']}] {e['error_type']} — {e['name']}")
+        print(f"     Nguyên nhân: {e['reason']}")
+
+    # ---------- Lưu kết quả ----------
+    md = [
+        f"<!-- Sinh tự động bởi scripts/compare_wazuh_vs_agent.py lúc {datetime.now().isoformat(timespec='seconds')} | live_llm={live_llm} -->",
+        "| Phương pháp | Xử lý đúng | Recall tấn công | Hành động sai (FP / FN) |",
+        "| :--- | :---: | :---: | :---: |",
+    ]
+    for key in ("fixed_playbook", "ai_agent"):
+        s = summary[key]
+        md.append(f"| **{s['name']}** | {s['accuracy_pct']:.1f}% ({s['correct']}/{total}) | {s['attack_recall_pct']:.1f}% ({s['tp']}/{s['tp_total']}) | {s['wrong_actions']} ({s['false_positives']} / {s['false_negatives']}) |")
+    md.append("")
+    md.append(f"- Thời gian quyết định Tầng 1 (logic, chưa gồm SSH/UFW): TB **{tier1_avg} ms**")
+    if all_llm_runs:
+        md.append(f"- Tầng 2 ReAct (Ollama qwen3:4b thật, công cụ trả dữ liệu mô phỏng theo kịch bản): {react_summary['llm_runs']} lượt, "
+                  f"TB **{react_summary['avg_tool_calls']} tool/lượt** (min {react_summary['min_tool_calls']}, max {react_summary['max_tool_calls']}), "
+                  f"TB **{react_summary['avg_seconds']} s/lượt**, {react_summary['fallback_runs']} lượt không ra kết luận hợp lệ")
+    md.append("")
+    md.append(f"### Kịch bản Agent xử lý sai ({len(agent_errors)}/{total})")
+    for i, e in enumerate(agent_errors, 1):
+        md.append(f"{i}. **`{e['id']}` — {e['error_type']}**: {e['name']}")
+        md.append(f"   - Nguyên nhân: {e['reason']}")
+        if e["mitigation"]:
+            md.append(f"   - Hướng khắc phục: {e['mitigation']}")
+
+    out_dir = ROOT_DIR / "runs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    suffix = "_live" if (live_llm or live_sample) else ""
     report = {
         "generated_at": datetime.now().isoformat(),
         "live_llm": live_llm,
-        "summary": summary_table,
-        "scenarios": per_scenario_rows,
+        "live_sample": live_sample,
+        "live_scenario_ids": live_scenario_ids,
+        "methodology": {
+            "fixed_playbook": "Mô phỏng quy tắc tĩnh firewall-drop của Wazuh (Rule 5712/5763/5404, whitelist tĩnh).",
+            "ai_agent_tier1": "Chạy mã nguồn thật (correlator + policy engine), UFW ở test_mode.",
+            "ai_agent_tier2": (
+                f"Ollama qwen3:4b thật trên {len(live_scenario_ids)} kịch bản ({', '.join(live_scenario_ids)}); công cụ trả dữ liệu mô phỏng nhất quán với sự kiện kịch bản."
+                if (live_llm or live_sample) else "Không chạy."
+            ),
+            "manual_response": "Không đo trong benchmark này.",
+        },
+        "summary": summary,
+        "error_analysis": agent_errors,
+        "scenarios": rows,
     }
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-    with open(md_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(md_lines) + "\n")
-    print(f"\n📁 Đã lưu JSON: {out_path}")
-    print(f"📄 Đã lưu Bảng Markdown: {md_path}\n")
+    json_path = out_dir / f"comparison_benchmark{suffix}.json"
+    md_path = out_dir / f"comparison_table{suffix}.md"
+    json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    md_path.write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(f"\n📁 Đã lưu: {json_path}\n📄 Đã lưu: {md_path}\n")
     return report
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="So sánh định lượng Wazuh Active Response mặc định vs AI SOC Agent Hybrid.")
-    parser.add_argument("--live-llm", action="store_true", help="Chạy Ollama thật cho Tầng 2")
-    parser.add_argument("--llm-sec", type=float, default=15.2, help="Độ trễ LLM tham chiếu của phần cứng cục bộ (mặc định 15.2s)")
-    parser.add_argument("-v", "--verbose", action="store_true", help="In log chi tiết từng bước của Worker")
+    parser = argparse.ArgumentParser(description="So sánh định lượng: Playbook cố định (Wazuh) vs AI SOC Agent.")
+    parser.add_argument("--live-llm", action="store_true", help="Chạy Tầng 2 ReAct thật trên Ollama qwen3:4b cho toàn bộ 20 kịch bản")
+    parser.add_argument("--live-sample", action="store_true", help="Chạy Tầng 1 đủ 20 kịch bản + Tầng 2 Ollama qwen3:4b thật trên 6 kịch bản đại diện (5 nhóm A-E)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="In log chi tiết")
     args = parser.parse_args()
-    run_comparison(live_llm=args.live_llm, llm_sec=args.llm_sec, verbose=args.verbose)
+    run_comparison(live_llm=args.live_llm, live_sample=args.live_sample, verbose=args.verbose)

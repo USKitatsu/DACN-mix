@@ -17,6 +17,17 @@ cat << 'EOF' > /usr/local/sbin/soc-block-ip
 #!/usr/bin/env bash
 set -euo pipefail
 
+is_valid_ipv4() {
+    local ip="$1"
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local IFS='.'
+    read -r o1 o2 o3 o4 <<< "$ip"
+    for oct in "$o1" "$o2" "$o3" "$o4"; do
+        (( 10#$oct >= 0 && 10#$oct <= 255 )) || return 1
+    done
+    return 0
+}
+
 IP="${1:-}"
 
 if [[ -z "$IP" ]]; then
@@ -24,14 +35,13 @@ if [[ -z "$IP" ]]; then
     exit 1
 fi
 
-# Regex kiểm tra cú pháp IPv4 hợp lệ
-if ! [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-    echo "ERROR: Địa chỉ IP '$IP' không đúng định dạng IPv4." >&2
+if ! is_valid_ipv4 "$IP"; then
+    echo "ERROR: Địa chỉ IP '$IP' không đúng định dạng IPv4 (0-255)." >&2
     exit 1
 fi
 
 # Whitelist các IP sống còn trên máy ảo Linux (CẤM CHẶN TUYỆT ĐỐI)
-PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.101" "10.0.2.2")
+PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.101" "10.0.2.2" "192.168.56.254")
 for prot in "${PROTECTED_IPS[@]}"; do
     if [[ "$IP" == "$prot" ]]; then
         echo "SECURITY ERROR: IP '$IP' nằm trong Whitelist bảo vệ sống còn của máy chủ. Cấm chặn!" >&2
@@ -56,6 +66,17 @@ cat << 'EOF' > /usr/local/sbin/soc-unblock-ip
 #!/usr/bin/env bash
 set -euo pipefail
 
+is_valid_ipv4() {
+    local ip="$1"
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local IFS='.'
+    read -r o1 o2 o3 o4 <<< "$ip"
+    for oct in "$o1" "$o2" "$o3" "$o4"; do
+        (( 10#$oct >= 0 && 10#$oct <= 255 )) || return 1
+    done
+    return 0
+}
+
 IP="${1:-}"
 
 if [[ -z "$IP" ]]; then
@@ -63,8 +84,8 @@ if [[ -z "$IP" ]]; then
     exit 1
 fi
 
-if ! [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-    echo "ERROR: Địa chỉ IP '$IP' không đúng định dạng IPv4." >&2
+if ! is_valid_ipv4 "$IP"; then
+    echo "ERROR: Địa chỉ IP '$IP' không đúng định dạng IPv4 (0-255)." >&2
     exit 1
 fi
 
@@ -79,12 +100,25 @@ chmod 0750 /usr/local/sbin/soc-unblock-ip
 chown root:root /usr/local/sbin/soc-unblock-ip
 echo "[+] Đã tạo /usr/local/sbin/soc-unblock-ip thành công."
 
-# 2.5. Tạo script ngắt phiên SSH tài khoản bị xâm nhập: /usr/local/sbin/soc-kill-session
+# 2.5. Tạo script ngắt phiên SSH chính xác theo (user, attacker_ip): /usr/local/sbin/soc-kill-session
 cat << 'EOF' > /usr/local/sbin/soc-kill-session
 #!/usr/bin/env bash
 set -euo pipefail
 
+is_valid_ipv4() {
+    local ip="$1"
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    local IFS='.'
+    read -r o1 o2 o3 o4 <<< "$ip"
+    for oct in "$o1" "$o2" "$o3" "$o4"; do
+        (( 10#$oct >= 0 && 10#$oct <= 255 )) || return 1
+    done
+    return 0
+}
+
 TARGET_USER="${1:-}"
+ATTACKER_IP="${2:-}"
+
 if [[ -z "$TARGET_USER" ]] || ! [[ "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
     echo "ERROR: Tên tài khoản không hợp lệ." >&2
     exit 1
@@ -96,6 +130,48 @@ for prot in "root" "agent_soc" "wazuh" "sshd" "daemon" "www-data"; do
         exit 2
     fi
 done
+
+if [[ -n "$ATTACKER_IP" ]]; then
+    if ! is_valid_ipv4 "$ATTACKER_IP"; then
+        echo "ERROR: Địa chỉ IP nguồn '$ATTACKER_IP' không hợp lệ." >&2
+        exit 1
+    fi
+
+    PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.101" "10.0.2.2" "192.168.56.254")
+    for prot in "${PROTECTED_IPS[@]}"; do
+        if [[ "$ATTACKER_IP" == "$prot" ]]; then
+            echo "SECURITY ERROR: Cấm ngắt phiên SSH từ IP quản trị được bảo vệ '$ATTACKER_IP'." >&2
+            exit 2
+        fi
+    done
+
+    KILLED_COUNT=0
+
+    # 1. Tìm đúng TTY & PID của cặp (TARGET_USER, ATTACKER_IP) qua `who -u`
+    while read -r TTY PID; do
+        if [[ -n "${TTY:-}" ]] && [[ "$TTY" =~ ^pts/[0-9]+$ ]]; then
+            /usr/bin/pkill -KILL -t "$TTY" 2>/dev/null || true
+            KILLED_COUNT=$((KILLED_COUNT + 1))
+        fi
+        if [[ -n "${PID:-}" ]] && [[ "$PID" =~ ^[0-9]+$ ]]; then
+            /usr/bin/kill -KILL "$PID" 2>/dev/null || true
+        fi
+    done < <(who -u 2>/dev/null | awk -v u="$TARGET_USER" -v ip="($ATTACKER_IP)" '$1==u && index($0, ip)>0 {print $2, $(NF-1)}')
+
+    # 2. Kiểm tra thêm tiến trình sshd đang giữ socket TCP từ ATTACKER_IP (kể cả phiên non-PTY)
+    while read -r SPID; do
+        if [[ -n "${SPID:-}" ]] && [[ "$SPID" =~ ^[0-9]+$ ]]; then
+            OWNER=$(ps -o user= -p "$SPID" 2>/dev/null | xargs || true)
+            if [[ "$OWNER" == "$TARGET_USER" ]]; then
+                /usr/bin/kill -KILL "$SPID" 2>/dev/null || true
+                KILLED_COUNT=$((KILLED_COUNT + 1))
+            fi
+        fi
+    done < <(ss -tnp state established "( sport = :22 )" 2>/dev/null | awk -v ip="${ATTACKER_IP}:" 'index($0, ip)>0 {while (match($0, /pid=[0-9]+/)) {print substr($0, RSTART+4, RLENGTH-4); $0=substr($0, RSTART+RLENGTH)}}' | sort -u)
+
+    echo "SUCCESS: Terminated ${KILLED_COUNT} targeted session handle(s) for user '$TARGET_USER' from IP '$ATTACKER_IP'"
+    exit 0
+fi
 
 /usr/bin/pkill -KILL -u "$TARGET_USER" sshd 2>/dev/null || true
 echo "SUCCESS: Terminated SSH sessions for user '$TARGET_USER'"
@@ -120,4 +196,3 @@ echo "==========================================================================
 echo "🎉 THIẾT LẬP HOÀN TẤT! Máy chủ Lab đã được bảo vệ bởi Defense-in-Depth."
 echo "Tài khoản agent_soc KHÔNG THỂ chạy lệnh ufw disable/reset tự do."
 echo "=========================================================================="
-

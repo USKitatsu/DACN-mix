@@ -30,7 +30,7 @@ def parse_json(text):
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     # Loại bỏ code block ```json ... ```
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
-    if not cleaned.startswith("{") and ('"action"' in cleaned or '"verdict"' in cleaned):
+    if not cleaned.startswith("{") and ('"thought"' in cleaned or '"action"' in cleaned or '"verdict"' in cleaned):
         cleaned = "{\n" + cleaned
 
     idx = cleaned.find("{")
@@ -80,40 +80,44 @@ class OllamaLocalClient:
         # Timeout 120s đảm bảo hoàn tất suy luận ngay cả khi máy tính chạy hoàn toàn bằng CPU
         self.client = httpx.Client(timeout=120.0)
 
+    def _native_chat_url(self) -> str:
+        """Chuyển đổi OLLAMA_BASE_URL (dù có đuôi /v1 hay không) sang endpoint gốc /api/chat của Ollama."""
+        base = self.base_url
+        if base.endswith("/v1"):
+            base = base[:-3]
+        return f"{base.rstrip('/')}/api/chat"
+
     def generate(self, system, user, retries=1):
-        """Gửi prompt tới Ollama qua OpenAI-compatible chat endpoint với temperature=0 và seed cố định.
-        Tối ưu tốc độ cao: Prefill '{\\n', ghim VRAM 60 phút (keep_alive: 60m),
-        và giới hạn token tối ưu để triệt tiêu thời gian chờ.
+        """Gửi prompt tới Ollama qua native /api/chat với format='json' và think=False.
+        Lý do dùng /api/chat thay cho /v1/chat/completions + assistant prefill:
+        - Với prefill '{\\n' trên /v1, Qwen3 không phát stop token nên sinh đủ 900 token rác (~45-60s/lượt).
+        - Với /api/chat + format='json' + think=False, mô hình dừng NGAY sau dấu '}' (~4-10s/lượt)
+          và vẫn xuất đầy đủ suy luận ReAct tường minh trong trường 'thought' của JSON.
         """
         import httpx
 
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": "Bearer ollama",
-        }
-        # Prefill assistant message với "{\n" để model Qwen3 chuyển thẳng sang xuất JSON,
-        # bỏ qua hoàn toàn thẻ <think> trong Jinja chat template của Ollama.
+        headers = {"Content-Type": "application/json"}
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
-            {"role": "assistant", "content": "{\n"},
         ]
         payload = {
             "model": self.model,
             "messages": messages,
-            "temperature": self.temperature,
-            "seed": self.seed,
-            "max_tokens": 800,
+            "stream": False,
+            "think": False,
+            "format": "json",
             "keep_alive": "60m",
             "options": {
-                "num_ctx": 4096,
-                "num_predict": 800,
+                # 4096 token ngữ cảnh: vừa đủ cho 3 bước ReAct (~2000 token), giảm tràn CPU RAM trên GPU 4GB (~27 tok/s)
+                "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "4096")),
+                "num_predict": 700,
                 "temperature": self.temperature,
                 "seed": self.seed,
             },
         }
 
-        url = f"{self.base_url}/chat/completions"
+        url = self._native_chat_url()
         last_error = None
 
         for attempt in range(retries + 1):
@@ -121,15 +125,12 @@ class OllamaLocalClient:
                 resp = self.client.post(url, headers=headers, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
-                content = data["choices"][0]["message"]["content"]
-                raw_text = (content or "").strip()
-                if not raw_text.startswith("{") and ('"action"' in raw_text or '"verdict"' in raw_text):
-                    content = "{\n" + content
+                content = (data.get("message") or {}).get("content", "")
                 self.last_model_used = self.model
                 return parse_json(content)
             except httpx.ConnectError as ex:
                 raise LLMError(
-                    f"Không thể kết nối đến máy chủ Ollama tại '{self.base_url}'. "
+                    f"Không thể kết nối đến máy chủ Ollama tại '{url}'. "
                     f"Vui lòng đảm bảo Ollama đang chạy (gõ 'ollama serve' hoặc bật ứng dụng Ollama). Chi tiết: {ex}"
                 )
             except Exception as ex:
@@ -138,10 +139,6 @@ class OllamaLocalClient:
                     time.sleep(1.0)
 
         raise LLMError(f"Gọi mô hình Local ({self.model}) thất bại sau {retries + 1} lần: {str(last_error)[:300]}")
-
-
-# Alias tương thích ngược
-GeminiClient = OllamaLocalClient
 
 
 def get_llm_client(provider=None, model=None):

@@ -9,11 +9,19 @@ PORT = int(os.getenv("SSH_PORT", "22"))
 USER = os.getenv("SSH_USER", "agent_soc")
 KEY = os.path.expanduser(os.getenv("SSH_KEY_PATH", r"~\.ssh\soc_agent_key"))
 PASSWORD = os.getenv("SSH_PASSWORD", None)
+KNOWN_HOSTS = os.path.expanduser(os.getenv("SSH_KNOWN_HOSTS", r"~\.ssh\known_hosts"))
+STRICT_HOST_KEY = os.getenv("SSH_STRICT_HOST_KEY", "true").lower() not in ("false", "0", "no")
 
 
 def run_fixed_command(cmd):
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    client.load_system_host_keys()
+    if os.path.exists(KNOWN_HOSTS):
+        client.load_host_keys(KNOWN_HOSTS)
+    if STRICT_HOST_KEY:
+        client.set_missing_host_key_policy(paramiko.RejectPolicy())
+    else:
+        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     
     connect_kwargs = {
         "hostname": HOST,

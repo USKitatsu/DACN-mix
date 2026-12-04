@@ -110,6 +110,31 @@ def build_alert_html(alert: dict, run: dict = None, response_info: dict = None) 
     else:
         evidence_html = "<li>Được phát hiện trực tiếp từ luồng sự kiện phân tích log hệ thống.</li>"
 
+    # Chuỗi điều tra ReAct đa bước (Tool Calls & Suy luận)
+    react_steps = [s for s in (run.get("steps") or []) if isinstance(s, dict) and s.get("tool") and not str(s.get("tool")).startswith("(")]
+    if react_steps:
+        step_rows = []
+        for idx_s, st in enumerate(react_steps, 1):
+            st_tool = st.get("tool", "")
+            st_status = (st.get("result") or {}).get("status", "ok")
+            st_thought = st.get("thought") or st.get("reason") or ""
+            badge_col = "#10b981" if st_status == "ok" else "#f59e0b"
+            step_rows.append(
+                f"<li style='margin-bottom: 6px;'>"
+                f"<strong style='color:#38bdf8;'>Bước {idx_s} — <code>{st_tool}</code></strong> "
+                f"<span style='color:{badge_col}; font-size:11px;'>[{st_status.upper()}]</span><br>"
+                f"<span style='color:#cbd5e1; font-size:12px;'>💭 {st_thought}</span>"
+                f"</li>"
+            )
+        react_trace_html = (
+            "<div style='background-color: #172033; border: 1px solid #1e293b; border-radius: 6px; padding: 14px 16px; margin-bottom: 20px;'>"
+            f"<h3 style='margin: 0 0 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #94a3b8;'>🔁 Chuỗi Điều Tra ReAct Đa Bước ({len(react_steps)} lần gọi Tool):</h3>"
+            f"<ul style='margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5;'>{''.join(step_rows)}</ul>"
+            "</div>"
+        )
+    else:
+        react_trace_html = ""
+
     # Chi tiết alert
     details = alert.get("details", {})
     details_str = json.dumps(details, ensure_ascii=False, indent=2) if details else "{}"
@@ -168,6 +193,9 @@ def build_alert_html(alert: dict, run: dict = None, response_info: dict = None) 
                     </td>
                 </tr>
             </table>
+
+            <!-- ReAct Multi-Step Investigation Trace -->
+            {react_trace_html}
 
             <!-- Verified Evidence -->
             <div style="margin-bottom: 20px;">

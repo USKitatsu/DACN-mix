@@ -3,16 +3,19 @@
 # Bảo mật nâng cao: Xác thực Token, Kiểm tra Schema, Binding Host-Only & Hàng đợi FIFO
 # ==============================================================================
 
+import hmac
 import ipaddress
 import json
 import os
 import queue
 import re
+import ssl
 import sys
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 
@@ -60,26 +63,45 @@ STATE_FILE = RUNS_DIR / "monitor_state.json"
 
 DEFAULT_WEBHOOK_HOST = os.getenv("WEBHOOK_HOST", "192.168.56.1")
 DEFAULT_WEBHOOK_PORT = int(os.getenv("WEBHOOK_PORT", "5000"))
-DEFAULT_AUTH_TOKEN = os.getenv("WEBHOOK_AUTH_TOKEN", "13af718f665e5953f0dc2cf41afca9abe59c2a3ecaeccb53556755d14ab49b47")
+# Fail-closed: tuyệt đối không gán cứng Auth Token dự phòng trong mã nguồn
+DEFAULT_AUTH_TOKEN = os.getenv("WEBHOOK_AUTH_TOKEN", "").strip()
 
 # Hàng đợi tối đa 200 alert chống tràn bộ nhớ (DoS)
 MAX_QUEUE_SIZE = 200
 MAX_PAYLOAD_BYTES = 65536  # 64 KB
 
 
+def _default_allowed_ips() -> set:
+    env_raw = os.getenv("WEBHOOK_ALLOWED_IPS", "").strip()
+    if env_raw:
+        return {item.strip() for item in env_raw.split(",") if item.strip()}
+    # Mặc định khóa chặt chỉ cho phép Loopback + Wazuh Manager (SSH_HOST / 192.168.56.101), chặn IP tấn công như Kali .10
+    wazuh_ip = os.getenv("SSH_HOST", "192.168.56.101").strip()
+    return {wazuh_ip} if wazuh_ip else {"192.168.56.101"}
+
+
 def is_allowed_client_ip(client_ip: str) -> bool:
-    """Chỉ chấp thuận kết nối từ Loopback hoặc dải mạng Host-Only (192.168.56.0/24)."""
+    """Chỉ chấp thuận kết nối từ Loopback hoặc IP Wazuh Manager đáng tin cậy trong WEBHOOK_ALLOWED_IPS."""
     if not client_ip:
         return False
-    # Cho phép loopback
     if client_ip in ("127.0.0.1", "::1", "localhost"):
         return True
     try:
-        ip_obj = ipaddress.ip_address(client_ip)
-        allowed_subnet = ipaddress.ip_network("192.168.56.0/24")
-        return ip_obj in allowed_subnet
+        ip_obj = ipaddress.ip_address(client_ip.strip())
     except ValueError:
         return False
+
+    for entry in _default_allowed_ips():
+        try:
+            if "/" in entry:
+                if ip_obj in ipaddress.ip_network(entry, strict=False):
+                    return True
+            else:
+                if ip_obj == ipaddress.ip_address(entry):
+                    return True
+        except ValueError:
+            continue
+    return False
 
 
 def validate_ip_format(ip_str: str) -> bool:
@@ -181,7 +203,7 @@ def normalize_wazuh_alert(payload: dict) -> dict:
       - 5404: sudo: 3 failed attempts to run sudo (Level 10)
       - 5405: sudo: user NOT in sudoers executed command (Level 5/7)
       - 550:  ossec: Integrity checksum changed (Level 7 - FIM)
-    Lưu ý: Rule 5715 (Accepted publickey) chỉ dùng trong bộ dữ liệu kiểm thử benchmark.
+      - 5715: sshd: authentication success (Level 3 - Theo dõi tương quan Kill-Chain & phân biệt SSH Key vs Password)
     """
     rule = payload.get("rule", {}) if isinstance(payload.get("rule"), dict) else {}
     rule_id = str(rule.get("id", payload.get("rule_id", "custom")))
@@ -439,7 +461,15 @@ class WazuhWebhookManager:
     - Tầng 2 (Non-Real-Time Background): Local LLM điều tra chuyên sâu, xử lý ca nhập nhằng & gửi báo cáo Email.
     """
 
-    def __init__(self, auto_block: bool = True, test_mode: bool = False, cooldown_minutes: int = 15, async_ai: bool = True):
+    def __init__(
+        self,
+        auto_block: bool = True,
+        test_mode: bool = False,
+        cooldown_minutes: int = 15,
+        async_ai: bool = True,
+        state_db_path: Optional[str] = None,
+        reset_state: bool = False,
+    ):
         self.auto_block = auto_block
         self.test_mode = test_mode
         self.cooldown_minutes = cooldown_minutes
@@ -454,14 +484,27 @@ class WazuhWebhookManager:
         self.running = False
         self._lock = threading.Lock()
 
-        # Động cơ tương quan trạng thái chuỗi tấn công & chống chặn nhầm
-        self.correlator = KillChainCorrelator(window_sec=300.0)
+        effective_db = state_db_path
+        if effective_db is None and not test_mode:
+            effective_db = str(self._runs_dir() / "correlator_state.db")
+
+        # Động cơ tương quan trạng thái chuỗi tấn công & chống chặn nhầm (có lưu SQLite khi chạy thật)
+        self.correlator = KillChainCorrelator(window_sec=300.0, state_db=effective_db)
+        if reset_state:
+            self.correlator.reset()
 
         # Hàng đợi Tầng 1 (Real-Time) & Hàng đợi Tầng 2 (Non-Real-Time AI Analytics)
         self.alert_queue: queue.Queue = queue.Queue(maxsize=MAX_QUEUE_SIZE)
         self.ai_queue: queue.Queue = queue.Queue(maxsize=MAX_QUEUE_SIZE)
         self._worker_thread: Optional[threading.Thread] = None
         self._ai_worker_thread: Optional[threading.Thread] = None
+        # Chống dồn hàng đợi Tầng 2: mỗi IP chỉ chạy LLM cho tác vụ MỚI NHẤT (đã chứa toàn bộ bối cảnh kill-chain)
+        self._ai_job_seq = 0
+        self._latest_ai_seq_by_ip: Dict[str, int] = {}
+        # Chống xử lý trùng: Wazuh integratord có thể đẩy cùng một alert (cùng 'id') nhiều lần.
+        # Nếu không lọc, bộ đếm đăng nhập sai bị nhân đôi và Admin gõ nhầm dễ vượt ngưỡng an toàn.
+        self._seen_alert_ids: "OrderedDict[str, float]" = OrderedDict()
+        self.total_duplicates_dropped = 0
 
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
         self._load_state()
@@ -645,7 +688,7 @@ class WazuhWebhookManager:
             if decision.allowed:
                 print(f"✅ [CHẤP THUẬN] {decision.reason}")
                 if self.auto_block:
-                    print(f"⚡ [AUTO-BLOCK <0.5s] Chặn IP {target_ip} qua UFW Wrapper (KHÔNG chờ LLM)...")
+                    print(f"⚡ [AUTO-BLOCK] Chặn IP {target_ip} qua UFW Wrapper (KHÔNG chờ LLM)...")
                     if not self.test_mode:
                         exec_res = block_ip(target_ip)
                         verify_res = verify_response(target_ip, expected_state="blocked")
@@ -700,13 +743,21 @@ class WazuhWebhookManager:
             sess_dec = evaluate_action(
                 action="terminate_session",
                 target=corr.compromised_user,
-                context={"kill_chain_stage": corr.kill_chain_stage}
+                context={
+                    "kill_chain_stage": corr.kill_chain_stage,
+                    "src_ip": target_ip,
+                    "is_false_positive_protected": corr.is_false_positive_protected,
+                }
             )
             if sess_dec.allowed:
                 if not self.test_mode:
-                    sess_res = terminate_user_sessions(corr.compromised_user)
+                    sess_res = terminate_user_sessions(corr.compromised_user, src_ip=target_ip)
                 else:
-                    sess_res = {"tool": "terminate_user_sessions", "status": "ok", "data": {"terminated_user": corr.compromised_user, "mock": True}}
+                    sess_res = {
+                        "tool": "terminate_user_sessions",
+                        "status": "ok",
+                        "data": {"terminated_user": corr.compromised_user, "target_ip": target_ip, "mock": True},
+                    }
                 record_audit_log(
                     action="terminate_session",
                     target=corr.compromised_user,
@@ -721,6 +772,22 @@ class WazuhWebhookManager:
                     "status": sess_res.get("status", "ok"),
                 })
                 print(f"🔒 [MULTI-STEP CONTAINMENT] Đã kích hoạt ngắt phiên xâm nhập của user '{corr.compromised_user}' (Stage {corr.kill_chain_stage}).")
+            else:
+                record_audit_log(
+                    action="terminate_session",
+                    target=corr.compromised_user,
+                    operator=source_label,
+                    policy_decision=sess_dec,
+                    execution_result={"status": "rejected"},
+                    verification_result=None
+                )
+                response_info["multistep_actions"].append({
+                    "action": "terminate_session",
+                    "target": corr.compromised_user,
+                    "status": "rejected",
+                    "reason": sess_dec.reason,
+                })
+                print(f"🛑 [TỪ CHỐI NGẮT PHIÊN] {corr.compromised_user}: {sess_dec.reason}")
 
         return response_info
 
@@ -757,13 +824,21 @@ class WazuhWebhookManager:
         rule_desc = alert.get("wazuh", {}).get("description", alert.get("summary"))
         src_ip = corr_dict.get("correlated_ip") or alert.get("src_ip")
 
-        print(f"\n🧠 [NON-REAL-TIME AI TẦNG 2] Bắt đầu phân tích Local LLM ({mode}) cho Rule {rule_id} / IP {src_ip or 'N/A'}...")
+        job_seq = job.get("seq")
+        if src_ip and job_seq is not None and job_seq < self._latest_ai_seq_by_ip.get(src_ip, job_seq):
+            print(f"⏭️ [TẦNG 2] Bỏ qua tác vụ cũ của IP {src_ip} (đã có tác vụ mới hơn chứa đầy đủ bối cảnh kill-chain).")
+            return
+
+        print(f"\n🧠 [NON-REAL-TIME AI TẦNG 2] Bắt đầu vòng lặp ReAct đa bước ({mode}) cho Rule {rule_id} / IP {src_ip or 'N/A'}...")
         try:
-            run = investigate(alert, verbose=False)
+            run = investigate(alert, verbose=True)
         except Exception as ex:
             print(f"[-] Lỗi trong quá trình AI ReAct điều tra ngoại tuyến: {ex}")
             run = {
                 "model": "qwen3:4b (Fallback)",
+                "tool_calls": 0,
+                "tools_used": [],
+                "steps": [],
                 "conclusion": {
                     "verdict": corr_dict.get("verdict_hint", "malicious_activity_likely"),
                     "severity": corr_dict.get("severity", "high"),
@@ -776,7 +851,9 @@ class WazuhWebhookManager:
 
         conclusion = run.get("conclusion", {})
         verdict = conclusion.get("verdict", "")
-        print(f"[+] [TẦNG 2 HOÀN TẤT] Verdict={verdict} | Severity={conclusion.get('severity')} | Confidence={conclusion.get('confidence')}")
+        tools_used = run.get("tools_used") or []
+        tools_str = " -> ".join(tools_used) if tools_used else "Không có"
+        print(f"[+] [TẦNG 2 HOÀN TẤT] Verdict={verdict} | Severity={conclusion.get('severity')} | Confidence={conclusion.get('confidence')} | Tool Calls={len(tools_used)} ({tools_str})")
         print(f"    Tóm tắt: {conclusion.get('summary')}")
 
         # Nếu là ca nhập nhằng chưa chặn ở Tầng 1 và KHÔNG nằm trong danh sách bảo vệ chống khóa nhầm Admin
@@ -801,8 +878,27 @@ class WazuhWebhookManager:
             self._dispatch_email(alert, run, response_info)
         self._save_state()
 
+    def _is_duplicate_alert(self, raw_payload: dict) -> bool:
+        """Trả về True nếu alert (theo trường 'id' duy nhất của Wazuh) đã được xử lý trước đó."""
+        alert_id = raw_payload.get("id") if isinstance(raw_payload, dict) else None
+        if not alert_id:
+            return False
+        alert_id = str(alert_id)
+        with self._lock:
+            if alert_id in self._seen_alert_ids:
+                self.total_duplicates_dropped += 1
+                return True
+            self._seen_alert_ids[alert_id] = time.time()
+            while len(self._seen_alert_ids) > 5000:
+                self._seen_alert_ids.popitem(last=False)
+        return False
+
     def process_wazuh_alert(self, raw_payload: dict) -> dict:
-        """Xử lý Tầng 1 thời gian thực (<0.5s) và đẩy phân tích LLM về Tầng 2 bất đồng bộ."""
+        """Xử lý Tầng 1 thời gian thực và đẩy phân tích LLM về Tầng 2 bất đồng bộ."""
+        if self._is_duplicate_alert(raw_payload):
+            print(f"♻️ [DUPLICATE] Bỏ qua alert Wazuh trùng lặp (id={raw_payload.get('id')}).")
+            return {"status": "skipped", "reason": "duplicate wazuh alert id"}
+
         alert = normalize_wazuh_alert(raw_payload)
         self.append_alert_to_history(alert, raw_payload)
 
@@ -930,6 +1026,11 @@ class WazuhWebhookManager:
             "correlation": corr.to_dict(),
             "response_info": response_info,
         }
+        with self._lock:
+            self._ai_job_seq += 1
+            ai_job["seq"] = self._ai_job_seq
+            if corr_ip:
+                self._latest_ai_seq_by_ip[corr_ip] = self._ai_job_seq
 
         if self.async_ai and self.running:
             try:
@@ -967,44 +1068,51 @@ def get_wazuh_manager(auto_block: bool = True, test_mode: bool = False) -> Wazuh
 class WazuhWebhookHandler(BaseHTTPRequestHandler):
     """HTTP Request Handler tiếp nhận và thẩm định các request từ Wazuh Integration."""
 
+    timeout = 10
+
     def log_message(self, format, *args):
         # Ẩn bớt log mặc định để console gọn gàng
         pass
+
+    def _get_manager(self) -> WazuhWebhookManager:
+        mgr = getattr(self.server, "manager", None)
+        return mgr if mgr is not None else get_wazuh_manager()
 
     def _send_json_response(self, code: int, data: dict):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
     def _check_auth(self) -> bool:
-        """Xác thực Token qua Header X-SOC-Token hoặc Authorization Bearer."""
-        expected_token = os.getenv("WEBHOOK_AUTH_TOKEN", DEFAULT_AUTH_TOKEN).strip()
+        """Xác thực Token bắt buộc (Fail-Closed + constant-time compare_digest)."""
+        server_token = getattr(self.server, "auth_token", None)
+        if server_token is not None:
+            expected_token = str(server_token).strip()
+        else:
+            expected_token = os.getenv("WEBHOOK_AUTH_TOKEN", DEFAULT_AUTH_TOKEN).strip()
         if not expected_token:
-            return True  # Nếu không cấu hình token thì bỏ qua (không khuyến nghị)
+            return False
 
         # 1. Kiểm tra header X-SOC-Token
         token = self.headers.get("X-SOC-Token")
-        if token and token.strip() == expected_token:
+        if token and hmac.compare_digest(token.strip().encode("utf-8"), expected_token.encode("utf-8")):
             return True
 
         # 2. Kiểm tra header Authorization: Bearer <token>
         auth_header = self.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             bearer_token = auth_header[7:].strip()
-            if bearer_token == expected_token:
+            if hmac.compare_digest(bearer_token.encode("utf-8"), expected_token.encode("utf-8")):
                 return True
 
         return False
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-SOC-Token")
+        self.send_response(204)
+        self.send_header("Allow", "GET, POST, OPTIONS")
         self.end_headers()
 
     def do_GET(self):
@@ -1016,7 +1124,7 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
 
         parsed_path = self.path.split("?")[0]
         if parsed_path in ("/api/v1/health", "/health", "/"):
-            manager = get_wazuh_manager()
+            manager = self._get_manager()
             self._send_json_response(200, {
                 "status": "healthy",
                 "mode": "hybrid-event-driven (Real-Time Correlator + Non-Real-Time LLM)",
@@ -1030,10 +1138,14 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
                 "auto_block_enabled": manager.auto_block
             })
         elif parsed_path == "/api/v1/alerts":
+            if not self._check_auth():
+                self._send_json_response(401, {"error": "Unauthorized: Invalid or missing X-SOC-Token / Bearer token"})
+                return
             alerts = []
-            if WAZUH_ALERTS_FILE.exists():
+            alerts_file = self._get_manager()._runs_dir() / "wazuh_alerts.jsonl"
+            if alerts_file.exists():
                 try:
-                    with open(WAZUH_ALERTS_FILE, "r", encoding="utf-8") as f:
+                    with open(alerts_file, "r", encoding="utf-8") as f:
                         lines = f.readlines()
                         for line in lines[-20:]:
                             if line.strip():
@@ -1062,8 +1174,12 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
             return
 
         # 3. Kiểm tra kích thước payload (chống DoS / tràn bộ nhớ)
-        content_len = int(self.headers.get("Content-Length", 0))
-        if content_len == 0:
+        try:
+            content_len = int(self.headers.get("Content-Length", 0))
+        except (ValueError, TypeError):
+            self._send_json_response(400, {"error": "Bad Request: Invalid Content-Length"})
+            return
+        if content_len <= 0:
             self._send_json_response(400, {"error": "Bad Request: Empty body"})
             return
         if content_len > MAX_PAYLOAD_BYTES:
@@ -1084,7 +1200,7 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
             return
 
         # 5. Đưa vào Hàng đợi FIFO và phản hồi HTTP 200 NGAY LẬP TỨC (<5ms)
-        manager = get_wazuh_manager()
+        manager = self._get_manager()
         ok, msg, qsize = manager.enqueue_alert(payload)
 
         if ok:
@@ -1103,16 +1219,42 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
 
 
 class WazuhWebhookServer:
-    """Server đóng gói ThreadingHTTPServer, Worker Thread hàng đợi và TTL Scheduler."""
+    """Server đóng gói ThreadingHTTPServer (hỗ trợ HTTPS TLS), Worker Thread hàng đợi và TTL Scheduler."""
 
-    def __init__(self, host: str = DEFAULT_WEBHOOK_HOST, port: int = DEFAULT_WEBHOOK_PORT, auto_block: bool = True, test_mode: bool = False):
+    def __init__(
+        self,
+        host: str = DEFAULT_WEBHOOK_HOST,
+        port: int = DEFAULT_WEBHOOK_PORT,
+        auto_block: bool = True,
+        test_mode: bool = False,
+        auth_token: Optional[str] = None,
+        tls_cert: Optional[str] = None,
+        tls_key: Optional[str] = None,
+        use_tls: Optional[bool] = None,
+        reset_state: bool = False,
+    ):
+        global _manager_instance
         self.host = host
         self.port = port
-        self.manager = get_wazuh_manager(auto_block=auto_block, test_mode=test_mode)
-        self.httpd: Optional[HTTPServer] = None
+        self.auth_token = auth_token
+        self.manager = WazuhWebhookManager(auto_block=auto_block, test_mode=test_mode, reset_state=reset_state)
+        _manager_instance = self.manager
+        self.httpd: Optional[ThreadingHTTPServer] = None
         self._stop_event = threading.Event()
         self._ttl_thread: Optional[threading.Thread] = None
         self._server_thread: Optional[threading.Thread] = None
+
+        if tls_cert and tls_key:
+            self.tls_enabled = True
+            self.tls_cert = tls_cert
+            self.tls_key = tls_key
+        else:
+            if use_tls is None:
+                self.tls_enabled = (not test_mode) and (os.getenv("WEBHOOK_TLS_ENABLED", "").lower() in ("true", "1", "yes"))
+            else:
+                self.tls_enabled = bool(use_tls)
+            self.tls_cert = tls_cert or os.getenv("WEBHOOK_TLS_CERT", "certs/webhook_cert.pem")
+            self.tls_key = tls_key or os.getenv("WEBHOOK_TLS_KEY", "certs/webhook_key.pem")
 
     def _ttl_loop(self):
         """Vòng lặp ngầm kiểm tra và giải phóng IP hết hạn TTL 15 phút."""
@@ -1130,20 +1272,40 @@ class WazuhWebhookServer:
         # Khởi động Worker xử lý hàng đợi
         self.manager.start_worker()
 
-        self.httpd = HTTPServer((self.host, self.port), WazuhWebhookHandler)
+        self.httpd = ThreadingHTTPServer((self.host, self.port), WazuhWebhookHandler)
+        self.httpd.daemon_threads = True
+        self.httpd.manager = self.manager
+        self.httpd.auth_token = self.auth_token
+
+        if self.tls_enabled:
+            cert_path = Path(self.tls_cert)
+            key_path = Path(self.tls_key)
+            if not cert_path.exists() or not key_path.exists():
+                raise FileNotFoundError(
+                    f"WEBHOOK_TLS_ENABLED bật nhưng không tìm thấy cert/key: '{cert_path}', '{key_path}'. "
+                    "Hãy chạy 'python scripts/generate_webhook_tls.py' trước."
+                )
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+            self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+
         self._stop_event.clear()
 
         # Khởi chạy thread kiểm tra TTL
         self._ttl_thread = threading.Thread(target=self._ttl_loop, daemon=True)
         self._ttl_thread.start()
 
+        scheme = "https" if self.tls_enabled else "http"
+        effective_tok = (self.auth_token if self.auth_token is not None else os.getenv("WEBHOOK_AUTH_TOKEN", "")).strip()
         print(f"\n{'='*75}")
         print(f"🛡️  AI SOC WAZUH WEBHOOK RECEIVER ĐANG HOẠT ĐỘNG (EVENT-DRIVEN)")
-        print(f"   Địa chỉ lắng nghe: http://{self.host}:{self.port}")
-        print(f"   Endpoint tiếp nhận: POST http://{self.host}:{self.port}/api/v1/wazuh-alert")
-        print(f"   Kiểm tra sức khỏe:   GET  http://{self.host}:{self.port}/api/v1/health")
-        print(f"   Bảo mật Webhook:     Xác thực Token (X-SOC-Token / Bearer)")
-        print(f"   Hàng đợi xử lý:      FIFO Queue (Xử lý tuần tự, phản hồi HTTP 200 tức thời)")
+        print(f"   Địa chỉ lắng nghe: {scheme}://{self.host}:{self.port}")
+        print(f"   Endpoint tiếp nhận: POST {scheme}://{self.host}:{self.port}/api/v1/wazuh-alert")
+        print(f"   Kiểm tra sức khỏe:   GET  {scheme}://{self.host}:{self.port}/api/v1/health")
+        print(f"   Kênh truyền tải:     {'HTTPS TLSv1.2+ (Cert Verified)' if self.tls_enabled else 'HTTP (Khuyến nghị bật --tls / WEBHOOK_TLS_ENABLED=true)'}")
+        print(f"   Bảo mật Webhook:     {'Token Fail-Closed (X-SOC-Token / Bearer)' if effective_tok else '⚠️ CHƯA CÓ TOKEN — mọi POST/alerts đều bị 401!'}")
+        print(f"   Hàng đợi xử lý:      ThreadingHTTPServer + FIFO Queue (<5ms HTTP ack)")
         print(f"   Chế độ Auto-Block:   {'BẬT (Tự động cách ly qua UFW)' if self.manager.auto_block else 'TẮT (Chờ duyệt thủ công)'}")
         print(f"{'='*75}\n")
 
@@ -1171,8 +1333,23 @@ class WazuhWebhookServer:
         print("✅ Wazuh Webhook Server đã dừng an toàn.")
 
 
-def start_wazuh_listener(host: str = DEFAULT_WEBHOOK_HOST, port: int = DEFAULT_WEBHOOK_PORT, auto_block: bool = True, test_mode: bool = False, blocking: bool = True) -> WazuhWebhookServer:
-    server = WazuhWebhookServer(host=host, port=port, auto_block=auto_block, test_mode=test_mode)
+def start_wazuh_listener(
+    host: str = DEFAULT_WEBHOOK_HOST,
+    port: int = DEFAULT_WEBHOOK_PORT,
+    auto_block: bool = True,
+    test_mode: bool = False,
+    blocking: bool = True,
+    use_tls: Optional[bool] = None,
+    reset_state: bool = False,
+) -> WazuhWebhookServer:
+    server = WazuhWebhookServer(
+        host=host,
+        port=port,
+        auto_block=auto_block,
+        test_mode=test_mode,
+        use_tls=use_tls,
+        reset_state=reset_state,
+    )
     server.start(blocking=blocking)
     return server
 
@@ -1184,6 +1361,10 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=DEFAULT_WEBHOOK_PORT, help="Cổng lắng nghe (mặc định 5000)")
     parser.add_argument("--no-block", action="store_true", help="Tắt tự động block IP")
     parser.add_argument("--test-mode", action="store_true", help="Chế độ kiểm thử (không gọi UFW thật)")
+    parser.add_argument("--reset-state", action="store_true", help="Xóa trạng thái tương quan Kill-Chain cũ trước khi chạy")
+    tls_group = parser.add_mutually_exclusive_group()
+    tls_group.add_argument("--tls", dest="use_tls", action="store_true", default=None, help="Bật HTTPS TLS cho Webhook Server")
+    tls_group.add_argument("--no-tls", dest="use_tls", action="store_false", help="Tắt HTTPS TLS (dùng HTTP)")
     args = parser.parse_args()
 
     start_wazuh_listener(
@@ -1191,5 +1372,7 @@ if __name__ == "__main__":
         port=args.port,
         auto_block=not args.no_block,
         test_mode=args.test_mode,
-        blocking=True
+        blocking=True,
+        use_tls=args.use_tls,
+        reset_state=args.reset_state,
     )

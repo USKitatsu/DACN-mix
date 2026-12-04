@@ -4,9 +4,7 @@
   <meta charset="utf-8">
   <meta content="width=device-width, initial-scale=1.0" name="viewport">
   <title>Bàn điều khiển tác chiến AI SOC - Wazuh SIEM & ReAct Agent</title>
-  <!-- Tailwind CSS CDN with plugins -->
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-  <!-- Tailwind CSS Custom Configuration -->
   <script data-purpose="tailwind-config">
     tailwind.config = {
       darkMode: 'class',
@@ -35,10 +33,9 @@
       }
     }
   </script>
-  <!-- Custom Styles: Typography & Animations -->
   <style data-purpose="custom-typography">
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-    
+
     html, body {
       height: 100vh;
       max-height: 100vh;
@@ -55,7 +52,6 @@
       font-family: 'JetBrains Mono', monospace;
     }
 
-    /* Force pills and badges to never break or wrap letters and stay vertically centered */
     .badge-pill {
       white-space: nowrap !important;
       word-break: keep-all !important;
@@ -66,22 +62,12 @@
       vertical-align: middle !important;
     }
 
-    /* Animation for newest log appearing at the top */
     @keyframes log-slide-down {
-      from {
-        opacity: 0;
-        transform: translateY(-5px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
+      from { opacity: 0; transform: translateY(-5px); }
+      to { opacity: 1; transform: translateY(0); }
     }
-    .log-new-entry {
-      animation: log-slide-down 0.25s ease-out;
-    }
+    .log-new-entry { animation: log-slide-down 0.25s ease-out; }
 
-    /* Terminal Fullscreen / Maximized Mode */
     .terminal-maximized {
       position: fixed !important;
       top: 0 !important;
@@ -108,11 +94,8 @@
       padding: 14px 18px !important;
     }
 
-    .terminal-maximized .terminal-title-text {
-      font-size: 13px !important;
-    }
+    .terminal-maximized .terminal-title-text { font-size: 13px !important; }
 
-    /* Level Filter Dropdown smart direction */
     #level-dropdown-menu {
       bottom: calc(100% + 6px) !important;
       top: auto !important;
@@ -127,29 +110,12 @@
     }
   </style>
   <style data-purpose="scrollbar-and-glow">
-    /* Custom Slim Scrollbar */
-    ::-webkit-scrollbar {
-      width: 4px;
-      height: 4px;
-    }
-    ::-webkit-scrollbar-track {
-      background: #0d1322;
-    }
-    ::-webkit-scrollbar-thumb {
-      background: #1f2e4d;
-      border-radius: 4px;
-    }
-    ::-webkit-scrollbar-thumb:hover {
-      background: #2d4370;
-    }
-
-    /* Pulse Glows */
-    .glow-green {
-      box-shadow: 0 0 8px rgba(16, 185, 129, 0.45);
-    }
-    .glow-red {
-      box-shadow: 0 0 10px rgba(239, 68, 68, 0.4);
-    }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: #0d1322; }
+    ::-webkit-scrollbar-thumb { background: #1f2e4d; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #2d4370; }
+    .glow-green { box-shadow: 0 0 8px rgba(16, 185, 129, 0.45); }
+    .glow-red { box-shadow: 0 0 10px rgba(239, 68, 68, 0.4); }
     .selected-incident-border {
       border-left: 3px solid #ef4444 !important;
       background-color: #162035 !important;
@@ -158,10 +124,9 @@
 </head>
 <body class="h-screen max-h-screen overflow-hidden flex flex-col antialiased selection:bg-rose-500 selection:text-white bg-[#070b14] text-[#cbd5e1]">
 
-<!-- 1. TOP HEADER (COMPACT 36px) -->
+<!-- 1. TOP HEADER -->
 <header class="border-b border-soc-border bg-soc-surface/90 backdrop-blur sticky top-0 z-40 px-3 md:px-5 py-1.5 flex-shrink-0">
   <div class="w-full flex items-center justify-between gap-3">
-    <!-- Logo & Main Titles -->
     <div class="flex items-center space-x-2.5 shrink-0">
       <div class="w-7 h-7 rounded-lg bg-soc-card border border-soc-border flex items-center justify-center text-soc-accentRed shadow-inner shrink-0">
         <svg class="w-3.5 h-3.5 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -170,15 +135,13 @@
       </div>
       <div class="whitespace-nowrap shrink-0">
         <div class="flex items-center gap-2">
-          <h1 class="text-xs md:text-sm font-bold tracking-tight text-white">
-            Hệ thống Tác tử An ninh mạng Tự trị
-          </h1>
+          <h1 class="text-xs md:text-sm font-bold tracking-tight text-white">Hệ thống Tác tử An ninh mạng Tự trị</h1>
           <span class="text-[9.5px] px-1.5 py-0.2 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono font-medium badge-pill">AI SOC TIER-1</span>
+          <span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-medium badge-pill">LIVE REAL DATA</span>
         </div>
       </div>
     </div>
 
-    <!-- Quick Search Bar -->
     <div class="flex-1 max-w-sm mx-3 hidden lg:block">
       <div class="relative">
         <span class="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-500">
@@ -186,26 +149,23 @@
             <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
           </svg>
         </span>
-        <input class="w-full pl-7 pr-3 py-0.5 bg-soc-card/80 border border-soc-border focus:border-soc-accentBlue rounded text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-soc-accentBlue transition font-mono" id="quick-search-input" placeholder="Tìm kiếm IP, Rule ID, MITRE (vd: 5712, 192.168.56.102)..." type="text">
+        <input class="w-full pl-7 pr-3 py-0.5 bg-soc-card/80 border border-soc-border focus:border-soc-accentBlue rounded text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-soc-accentBlue transition font-mono" id="quick-search-input" placeholder="Lọc IP, Rule ID, User (vd: 192.168.56.10, 5402)..." type="text">
       </div>
     </div>
 
-    <!-- Live Status & Toolbar Actions -->
     <div class="flex items-center gap-2 whitespace-nowrap shrink-0">
-      <!-- Wazuh Connection Badge (Aligned Vertically) -->
-      <div class="inline-flex items-center gap-1.5 bg-emerald-950/40 border border-emerald-500/40 text-emerald-400 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono badge-pill shadow-sm">
+      <div id="wazuh-status-badge" class="inline-flex items-center gap-1.5 bg-emerald-950/40 border border-emerald-500/40 text-emerald-400 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono badge-pill shadow-sm">
         <span class="relative flex h-2 w-2 shrink-0 items-center justify-center self-center">
-          <span class="animate-ping absolute inset-0 rounded-full bg-emerald-400 opacity-75"></span>
-          <span class="relative inline-block h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.9)]"></span>
+          <span id="wazuh-dot-ping" class="animate-ping absolute inset-0 rounded-full bg-emerald-400 opacity-75"></span>
+          <span id="wazuh-dot-core" class="relative inline-block h-2 w-2 rounded-full bg-emerald-500"></span>
         </span>
-        <span class="leading-none self-center">Wazuh 4.9.2 • Đang kết nối (192.168.56.101)</span>
+        <span id="wazuh-status-text" class="leading-none self-center">Đang đồng bộ...</span>
       </div>
-      <!-- Timestamp Indicator -->
-      <span class="text-[10.5px] font-mono text-slate-400 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="last-sync-time">Cập nhật: 10:45:29</span>
-      <!-- Live Duty Mode Button -->
-      <button class="inline-flex items-center gap-1.5 bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-600/40 px-2.5 py-0.5 rounded text-[10.5px] font-medium transition cursor-pointer badge-pill" id="live-mode-toggle">
-        <span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.8)] shrink-0 self-center"></span>
-        <span class="leading-none self-center">Chế độ trực ca (Live)</span>
+      <span class="text-[10.5px] font-mono text-slate-300 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="ollama-status-pill">Ollama: ...</span>
+      <span class="text-[10.5px] font-mono text-slate-400 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="last-sync-time">Cập nhật: --:--:--</span>
+      <button class="inline-flex items-center gap-1.5 bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-600/40 px-2.5 py-0.5 rounded text-[10.5px] font-medium transition cursor-pointer badge-pill ring-1 ring-rose-500" id="live-mode-toggle" title="Bật/tắt tự động làm mới dữ liệu thật mỗi 3 giây">
+        <span id="live-dot" class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0 self-center"></span>
+        <span id="live-mode-label" class="leading-none self-center">Trực ca (3s): BẬT</span>
       </button>
     </div>
   </div>
@@ -213,279 +173,169 @@
 
 <!-- 2. MAIN WORKSPACE WRAPPER -->
 <main class="flex-1 min-h-0 w-full px-3 md:px-5 py-2 flex flex-col gap-2 overflow-hidden">
-  
-  <!-- A. SLEEK HORIZONTAL KPI METRICS BAR (HEIGHT ~44px, ZERO WASTED SPACE) -->
+
+  <!-- A. KPI METRICS BAR (100% REAL COUNTS) -->
   <section class="grid grid-cols-2 md:grid-cols-4 gap-2 flex-shrink-0" data-purpose="stat-metrics">
-    <!-- Stat 1 -->
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-slate-500">
       <div>
-        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Sự cố đang mở</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap">Hàng đợi điều tra SOC</p>
+        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Phiên điều tra ReAct</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap" id="stat-react-sub">Dữ liệu thật từ runs/</p>
       </div>
-      <span class="text-xl font-bold text-white tracking-tight font-mono ml-2">03</span>
+      <span class="text-xl font-bold text-white tracking-tight font-mono ml-2" id="stat-incidents">00</span>
     </div>
-    <!-- Stat 2 -->
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-rose-500/50">
       <div>
         <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Nghiêm trọng cao</p>
-        <p class="text-[10px] text-rose-400 font-medium whitespace-nowrap">Cần phản ứng tức thời</p>
+        <p class="text-[10px] text-rose-400 font-medium whitespace-nowrap">High / Critical thực tế</p>
       </div>
-      <span class="text-xl font-bold text-rose-500 tracking-tight font-mono glow-red ml-2">01</span>
+      <span class="text-xl font-bold text-rose-500 tracking-tight font-mono glow-red ml-2" id="stat-high">00</span>
     </div>
-    <!-- Stat 3 -->
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-amber-500/50">
       <div>
-        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Chờ thẩm định Policy</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap">Deterministic Guardrails</p>
+        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">IP đang chặn UFW</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap">runs/active_blocks.json</p>
       </div>
-      <span class="text-xl font-bold text-amber-400 tracking-tight font-mono ml-2">01</span>
+      <span class="text-xl font-bold text-amber-400 tracking-tight font-mono ml-2" id="stat-blocked">00</span>
     </div>
-    <!-- Stat 4 -->
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-slate-500">
       <div>
-        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Cảnh báo SIEM hôm nay</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap">Wazuh Webhook stream</p>
+        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Cảnh báo Wazuh thật</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap">Đã lọc trùng alert id</p>
       </div>
-      <span class="text-xl font-bold text-white tracking-tight font-mono ml-2">18</span>
+      <span class="text-xl font-bold text-white tracking-tight font-mono ml-2" id="stat-alerts">00</span>
     </div>
   </section>
 
-  <!-- B. PRIMARY WORKSPACE GRID (MIDDLE ROW) -->
+  <!-- B. PRIMARY WORKSPACE GRID -->
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-2.5 flex-1 min-h-0 items-stretch overflow-hidden">
-    
-    <!-- LEFT COLUMN: INCIDENT QUEUE -->
+
+    <!-- LEFT COLUMN: REAL INCIDENT QUEUE -->
     <section class="lg:col-span-4 xl:col-span-4 bg-soc-card border border-soc-border rounded-lg overflow-hidden flex flex-col h-full shadow-sm">
       <div class="px-3 py-2 border-b border-soc-border flex items-center justify-between bg-soc-surface/60 flex-shrink-0">
         <div class="flex items-center gap-2 whitespace-nowrap shrink-0">
-          <h2 class="text-xs font-semibold text-white tracking-wide">Hàng đợi cảnh báo sự cố</h2>
+          <h2 class="text-xs font-semibold text-white tracking-wide">Hàng đợi sự cố thực tế</h2>
           <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
         </div>
-        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-soc-surface border border-soc-border text-slate-400 badge-pill">03 đang mở</span>
-      </div>
-      
-      <!-- Incident Items List -->
-      <div class="p-2 space-y-1.5 overflow-y-auto flex-1 min-h-0" id="incident-list-container">
-        <!-- Incident 1: SSH Brute force (Selected default) -->
-        <article class="incident-card selected-incident-border cursor-pointer p-2.5 rounded bg-soc-cardHover border border-soc-border hover:border-slate-500 transition" data-incident="INC-2026-0042">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="text-xs font-semibold text-white truncate">SSH brute force</h3>
-              <p class="text-[10px] text-slate-400 mt-0.5 font-mono whitespace-nowrap">INC-2026-0042 • Ubuntu-Server (001)</p>
-              <div class="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                <span class="text-rose-400 font-bold">192.168.56.102</span>
-                <span>•</span>
-                <span>10:42:18</span>
-              </div>
-            </div>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-400 border border-rose-700/60 font-mono tracking-wider badge-pill">CAO</span>
-          </div>
-        </article>
-        <!-- Incident 2: Sudo bất thường -->
-        <article class="incident-card cursor-pointer p-2.5 rounded bg-soc-surface/50 border border-soc-border hover:border-slate-500 hover:bg-soc-cardHover transition" data-incident="INC-2026-0041">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="text-xs font-semibold text-slate-200 truncate">Sudo bất thường</h3>
-              <p class="text-[10px] text-slate-400 mt-0.5 font-mono whitespace-nowrap">INC-2026-0041 • Ubuntu-Server (001)</p>
-              <div class="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                <span>user: <span class="text-amber-300 font-semibold">deploy</span></span>
-                <span>•</span>
-                <span>10:31:07</span>
-              </div>
-            </div>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-950/80 text-amber-400 border border-amber-700/60 font-mono tracking-wider badge-pill">TRUNG BÌNH</span>
-          </div>
-        </article>
-        <!-- Incident 3: Tệp cấu hình thay đổi -->
-        <article class="incident-card cursor-pointer p-2.5 rounded bg-soc-surface/50 border border-soc-border hover:border-slate-500 hover:bg-soc-cardHover transition" data-incident="INC-2026-0039">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="text-xs font-semibold text-slate-200 truncate">Tệp cấu hình thay đổi</h3>
-              <p class="text-[10px] text-slate-400 mt-0.5 font-mono whitespace-nowrap">INC-2026-0039 • Ubuntu-Server (001)</p>
-              <div class="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                <span class="truncate max-w-[170px] text-blue-300" title="/etc/ssh/sshd_config">/etc/ssh/sshd_config</span>
-                <span>•</span>
-                <span>09:58:44</span>
-              </div>
-            </div>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-950/80 text-blue-400 border border-blue-700/60 font-mono tracking-wider badge-pill">THẤP</span>
-          </div>
-        </article>
-        <!-- Incident 4: Tạo tài khoản lạ ngoài Baseline -->
-        <article class="incident-card cursor-pointer p-2.5 rounded bg-soc-surface/50 border border-soc-border hover:border-slate-500 hover:bg-soc-cardHover transition" data-incident="INC-2026-0038">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h3 class="text-xs font-semibold text-slate-200 truncate">Tạo tài khoản lạ ngoài Baseline</h3>
-              <p class="text-[10px] text-slate-400 mt-0.5 font-mono whitespace-nowrap">INC-2026-0038 • Ubuntu-Server (001)</p>
-              <div class="flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                <span>user: <span class="text-rose-400 font-semibold">evil_backdoor</span></span>
-                <span>•</span>
-                <span>09:41:12</span>
-              </div>
-            </div>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-400 border border-rose-700/60 font-mono tracking-wider badge-pill">CAO</span>
-          </div>
-        </article>
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-soc-surface border border-soc-border text-slate-400 badge-pill" id="queue-count-badge">0 bản ghi</span>
       </div>
 
-      <!-- Queue Footer Info -->
+      <div class="p-2 space-y-1.5 overflow-y-auto flex-1 min-h-0" id="incident-list-container"></div>
+
       <div class="p-1.5 bg-soc-surface/80 border-t border-soc-border text-center flex-shrink-0">
-        <p class="text-[10px] text-slate-400 font-mono whitespace-nowrap">Đồng bộ tự động từ Wazuh Webhook FIFO Queue</p>
+        <p class="text-[10px] text-slate-400 font-mono whitespace-nowrap" id="queue-footer-text">Nguồn: runs/run_*.json &amp; runs/wazuh_alerts.jsonl</p>
       </div>
     </section>
 
-    <!-- RIGHT COLUMN: INVESTIGATION & ACTIVE RESPONSE -->
+    <!-- RIGHT COLUMN: REAL INVESTIGATION & ACTIVE RESPONSE -->
     <section class="lg:col-span-8 xl:col-span-8 bg-soc-card border border-soc-border rounded-lg p-3 flex flex-col h-full shadow-sm overflow-hidden">
-      
-      <!-- Top Investigation Header -->
+
       <div class="flex items-center justify-between pb-1.5 border-b border-soc-border flex-shrink-0">
-        <h2 class="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider whitespace-nowrap">Chi tiết điều tra &amp; Chứng cứ sự cố</h2>
-        <span class="text-[10px] font-mono text-slate-400 bg-soc-surface px-2 py-0.5 rounded border border-soc-border badge-pill">
-          Nguồn: Wazuh Alerts + Archives API (Zero-Trust)
+        <h2 class="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider whitespace-nowrap">Chi tiết điều tra ReAct &amp; Phản ứng thực tế</h2>
+        <span class="text-[10px] font-mono text-slate-400 bg-soc-surface px-2 py-0.5 rounded border border-soc-border badge-pill" id="detail-source-badge">
+          Nguồn: Wazuh SIEM + Local Ollama ReAct
         </span>
       </div>
 
-      <!-- Incident Title Bar -->
       <div class="flex items-center justify-between gap-2 py-1.5 flex-shrink-0">
-        <div>
+        <div class="min-w-0">
           <div class="flex items-center gap-2">
-            <h3 class="text-sm md:text-base font-bold text-white tracking-tight" id="detail-title">SSH brute force</h3>
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-rose-950 text-rose-400 border border-rose-700 font-mono tracking-wider badge-pill" id="detail-severity">CAO</span>
+            <h3 class="text-sm md:text-base font-bold text-white tracking-tight truncate" id="detail-title">Đang nạp dữ liệu...</h3>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-600 font-mono tracking-wider badge-pill" id="detail-severity">--</span>
           </div>
-          <p class="text-[10px] text-slate-400 font-mono mt-0.5 whitespace-nowrap" id="detail-meta">
-            INC-2026-0042 • Rule 5712 (Level 10) • Wazuh alert 1730972538.081
-          </p>
+          <p class="text-[10px] text-slate-400 font-mono mt-0.5 truncate" id="detail-meta">--</p>
         </div>
-        <button class="text-xs bg-soc-surface hover:bg-soc-border border border-soc-border px-2.5 py-1 rounded text-slate-300 font-mono flex items-center gap-1.5 cursor-pointer badge-pill transition" id="btn-copy-ioc">
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-          Sao chép IOC
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button class="text-xs bg-soc-surface hover:bg-soc-border border border-soc-border px-2.5 py-1 rounded text-slate-300 font-mono flex items-center gap-1.5 cursor-pointer badge-pill transition" id="btn-refresh-now">
+            Làm mới
+          </button>
+          <button class="text-xs bg-soc-surface hover:bg-soc-border border border-soc-border px-2.5 py-1 rounded text-slate-300 font-mono flex items-center gap-1.5 cursor-pointer badge-pill transition" id="btn-copy-ioc">
+            Sao chép IOC
+          </button>
+        </div>
       </div>
 
-      <!-- AI SOC Agent Conclusion Box (ReAct Engine) -->
+      <!-- AI SOC Agent Conclusion Box -->
       <div class="bg-blue-950/25 border border-blue-500/35 rounded-lg p-2 my-1 flex-shrink-0">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 text-blue-400 text-xs font-semibold whitespace-nowrap">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
             <span id="ai-header-title">KẾT LUẬN ĐIỀU TRA AI SOC AGENT</span>
-            <span class="text-[9px] bg-blue-500/20 text-blue-300 px-1.5 py-0.2 rounded border border-blue-500/40 font-mono badge-pill" id="ai-model-badge">Ollama ReAct</span>
+            <span class="text-[9px] bg-blue-500/20 text-blue-300 px-1.5 py-0.2 rounded border border-blue-500/40 font-mono badge-pill" id="ai-model-badge">--</span>
           </div>
-          <span class="text-[9px] bg-rose-500/20 text-rose-300 px-2 py-0.2 rounded border border-rose-500/40 font-mono font-bold badge-pill" id="ai-verdict-badge">🚨 NGUY HIỂM (Malicious)</span>
+          <span class="text-[9px] bg-slate-700/40 text-slate-300 px-2 py-0.2 rounded border border-slate-600 font-mono font-bold badge-pill" id="ai-verdict-badge">--</span>
         </div>
-        <p class="text-[11px] text-slate-200 mt-1 leading-snug line-clamp-2" id="ai-summary-text">
-          Tác tử AI thực hiện chu trình ReAct: Phát hiện chuỗi 9 lần nhập sai mật khẩu SSH dồn dập từ IP 192.168.56.102 trong 2 phút (Wazuh Rule 5712, Level 10). Truy vấn chỉ đọc kho lưu trữ Wazuh Archives xác nhận 0 phiên đăng nhập thành công trong 24h qua. Kết luận: Tấn công dò mật khẩu (Brute Force). Đề xuất thẩm định Policy và cách ly IP tạm thời qua UFW.
-        </p>
+        <p class="text-[11px] text-slate-200 mt-1 leading-snug line-clamp-3" id="ai-summary-text">--</p>
       </div>
 
       <!-- 4 Key Metadata Chips -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-2 py-1 border-y border-soc-border/80 flex-shrink-0">
         <div>
           <p class="text-[9.5px] font-mono text-slate-400 uppercase whitespace-nowrap">Endpoint</p>
-          <p class="text-[11px] font-semibold text-white mt-0.5 font-mono whitespace-nowrap truncate" id="meta-endpoint">Ubuntu-Server (ubuntu-lab) • 001</p>
+          <p class="text-[11px] font-semibold text-white mt-0.5 font-mono whitespace-nowrap truncate" id="meta-endpoint">--</p>
         </div>
         <div>
           <p class="text-[9.5px] font-mono text-slate-400 uppercase whitespace-nowrap">IP nguồn</p>
           <p class="text-[11px] font-semibold text-rose-400 mt-0.5 font-mono flex items-center gap-1 whitespace-nowrap" id="meta-src-ip">
-            <span>192.168.56.102</span>
-            <span class="text-[8.5px] bg-slate-800 text-slate-400 px-1 rounded badge-pill" id="meta-ip-label">RFC1918</span>
+            <span>--</span>
+            <span class="text-[8.5px] bg-slate-800 text-slate-400 px-1 rounded badge-pill" id="meta-ip-label">--</span>
           </p>
         </div>
         <div>
           <p class="text-[9.5px] font-mono text-slate-400 uppercase whitespace-nowrap">Tài khoản đích</p>
-          <p class="text-[11px] font-semibold text-amber-300 mt-0.5 font-mono whitespace-nowrap truncate" id="meta-account">admin</p>
+          <p class="text-[11px] font-semibold text-amber-300 mt-0.5 font-mono whitespace-nowrap truncate" id="meta-account">--</p>
         </div>
         <div>
           <p class="text-[9.5px] font-mono text-slate-400 uppercase whitespace-nowrap">MITRE ATT&amp;CK</p>
-          <p class="text-[11px] font-semibold text-blue-400 mt-0.5 font-mono whitespace-nowrap truncate" id="meta-mitre">T1110.001 • Brute Force</p>
+          <p class="text-[11px] font-semibold text-blue-400 mt-0.5 font-mono whitespace-nowrap truncate" id="meta-mitre">--</p>
         </div>
       </div>
 
-      <!-- LOWER SPLIT: EVIDENCE & TIMELINE (LEFT 7 COLS) | PROPOSED DEFENSE ACTION (RIGHT 5 COLS) -->
+      <!-- LOWER SPLIT: REAL REACT TIMELINE & LOG | REAL POLICY & UFW ACTIONS -->
       <div class="grid grid-cols-1 xl:grid-cols-12 gap-3 flex-1 min-h-0 items-stretch mt-2 overflow-hidden">
-        
-        <!-- Left Sub-column: Evidence Timeline + Raw Syslog -->
+
         <div class="xl:col-span-7 flex flex-col justify-between overflow-hidden min-h-0 gap-2">
-          <!-- Timeline Area -->
           <div class="min-h-0 flex-1 flex flex-col overflow-hidden">
             <h4 class="text-[10.5px] font-semibold text-slate-300 flex items-center gap-1.5 mb-1 whitespace-nowrap flex-shrink-0">
               <svg class="w-3.5 h-3.5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-              Bằng chứng &amp; Dòng thời gian điều tra
+              <span id="timeline-heading">Vòng lặp ReAct đa bước &amp; Bằng chứng thực tế</span>
             </h4>
-            <ol class="relative border-l border-soc-border ml-2 space-y-1.5 text-xs overflow-y-auto flex-1 pr-1" id="timeline-list">
-              <li class="pl-3.5 relative">
-                <span class="absolute -left-1 top-1 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-soc-card"></span>
-                <span class="font-mono text-slate-400 font-semibold text-[10px]">10:42:18</span>
-                <p class="text-slate-300 text-[10.5px]">Wazuh SIEM tạo Alert <span class="font-mono text-amber-400 font-bold">Rule 5712</span>, Cấp độ 10 (Vượt ngưỡng thất bại liên tiếp)</p>
-              </li>
-              <li class="pl-3.5 relative">
-                <span class="absolute -left-1 top-1 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-soc-card"></span>
-                <span class="font-mono text-slate-400 font-semibold text-[10px]">10:42:19</span>
-                <p class="text-slate-300 text-[10.5px]">Webhook Receiver tiếp nhận gói tin an toàn có token <span class="text-blue-300 font-mono">X-SOC-Token</span></p>
-              </li>
-              <li class="pl-3.5 relative">
-                <span class="absolute -left-1 top-1 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-soc-card"></span>
-                <span class="font-mono text-slate-400 font-semibold text-[10px]">10:42:20</span>
-                <p class="text-slate-300 text-[10.5px]">Agent gọi <span class="text-emerald-400 font-mono">query_wazuh_history</span>: <span class="text-rose-400 font-bold">9 thất bại</span>, 0 thành công trong 24h</p>
-              </li>
-            </ol>
+            <ol class="relative border-l border-soc-border ml-2 space-y-1.5 text-xs overflow-y-auto flex-1 pr-1" id="timeline-list"></ol>
           </div>
 
-          <!-- Raw Log Snippet Code Block -->
           <div class="flex-shrink-0">
             <div class="flex items-center justify-between text-[9.5px] font-mono text-slate-400 bg-soc-surface px-2.5 py-0.5 rounded-t border-t border-x border-soc-border whitespace-nowrap">
               <span>Trích xuất Raw Syslog / Wazuh full_log</span>
-              <span class="text-[9px] text-emerald-400 badge-pill">Format: syslog</span>
+              <span class="text-[9px] text-emerald-400 badge-pill">Dữ liệu thật</span>
             </div>
-            <pre class="bg-black/60 p-1.5 rounded-b border border-soc-border font-mono text-[10.5px] text-rose-300/90 overflow-x-auto whitespace-nowrap select-text"><code id="raw-log-block">Oct 24 10:42:18 ubuntu-lab sshd[28491]: Failed password for invalid user admin from 192.168.56.102 port 4440 ssh2</code></pre>
+            <pre class="bg-black/60 p-1.5 rounded-b border border-soc-border font-mono text-[10.5px] text-rose-300/90 overflow-x-auto whitespace-nowrap select-text"><code id="raw-log-block">--</code></pre>
           </div>
         </div>
 
-        <!-- Right Sub-column: Proposed Response Action -->
         <div class="xl:col-span-5 bg-soc-surface/80 border border-soc-border rounded-lg p-2.5 flex flex-col justify-between min-h-0 overflow-hidden shadow-inner">
-          
-          <!-- Top Part: Header + Proposal Text + Verification Checks -->
           <div class="overflow-y-auto min-h-0 flex-1 pr-1 space-y-1.5" id="response-action-scrollable">
             <div class="flex items-center justify-between gap-2 flex-shrink-0">
               <h4 class="text-[10.5px] font-bold text-white tracking-wide uppercase flex items-center gap-1.5 whitespace-nowrap">
                 <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M20.618 5.984A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-                Đề xuất phản ứng
+                Phản ứng &amp; Guardrails
               </h4>
-              <span class="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono badge-pill" id="response-proposal-badge">Cần phê duyệt UFW</span>
+              <span class="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono badge-pill" id="response-proposal-badge">--</span>
             </div>
-            
-            <p class="text-[10.5px] text-slate-300 leading-snug" id="response-proposal-text">
-              Chặn IP nguồn 192.168.56.102 trên UFW trong 15 phút. Policy Engine đã kiểm tra whitelist và giới hạn tốc độ; sẵn sàng kích hoạt lệnh phản ứng.
-            </p>
-            
-            <!-- Policy Verification Checkmarks -->
-            <div class="space-y-1 font-mono text-[10px]" id="response-checks-list">
-              <div class="flex items-center gap-1.5 text-emerald-400">
-                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-                <span class="truncate">IP 192.168.56.102 không nằm trong whitelist bảo vệ</span>
-              </div>
-              <div class="flex items-center gap-1.5 text-emerald-400">
-                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-                <span class="truncate">Giới hạn tần suất: 2 / 5 lần cách ly mỗi giờ (Rate Limit)</span>
-              </div>
-              <div class="flex items-center gap-1.5 text-emerald-400">
-                <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-                <span class="truncate">Active Defense: Tự động gỡ sau TTL 15 phút</span>
-              </div>
-            </div>
+
+            <p class="text-[10.5px] text-slate-300 leading-snug" id="response-proposal-text">--</p>
+            <div class="space-y-1 font-mono text-[10px]" id="response-checks-list"></div>
           </div>
 
-          <!-- Bottom Action Buttons (Permanently Pinned at Bottom, Never Clipped) -->
           <div class="pt-2 border-t border-soc-border/60 space-y-1 flex-shrink-0">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button class="w-full bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white font-medium py-1.5 px-2 rounded text-[11px] transition duration-150 flex items-center justify-center gap-1 shadow-md shadow-rose-950/40 cursor-pointer badge-pill" id="btn-approve-block">
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-                <span id="btn-primary-text">Phê duyệt chặn UFW 15 phút</span>
+                <span id="btn-primary-text">Chặn UFW 15 phút</span>
               </button>
-              <button class="w-full bg-soc-card hover:bg-soc-border text-slate-300 border border-soc-border font-medium py-1.5 px-2 rounded text-[11px] transition duration-150 text-center cursor-pointer badge-pill" id="btn-mark-review">
-                <span id="btn-secondary-text">Đánh dấu cần xem lại</span>
+              <button class="w-full bg-soc-card hover:bg-soc-border text-blue-300 border border-blue-500/40 font-medium py-1.5 px-2 rounded text-[11px] transition duration-150 text-center cursor-pointer badge-pill" id="btn-mark-review">
+                <span id="btn-secondary-text">Chạy ReAct Ollama</span>
               </button>
             </div>
-            <p class="text-[9px] text-slate-400 text-center italic whitespace-nowrap" id="response-disclaimer">
-              Thực thi qua wrapper an toàn /usr/local/sbin/soc-block • Giám sát TTL tự động.
+            <p class="text-[9px] text-slate-400 text-center italic whitespace-nowrap truncate" id="response-disclaimer">
+              Thẩm định Policy Engine &amp; thực thi thật qua /usr/local/sbin/soc-block-ip
             </p>
           </div>
         </div>
@@ -494,9 +344,8 @@
     </section>
   </div>
 
-  <!-- C. LIVE LOG STREAM TERMINAL (WITH LEVEL FILTER & FULLSCREEN MAXIMIZE) -->
+  <!-- C. LIVE LOG STREAM TERMINAL (100% REAL LOGS, ZERO FAKE STREAM) -->
   <section class="bg-soc-surface border border-soc-border rounded-lg relative shadow-lg flex flex-col flex-shrink-0 transition-all duration-300" id="live-terminal-panel" data-purpose="live-terminal">
-    <!-- Terminal Header Controls (Matching exactly media_1793995317046_84b40c5c.png) -->
     <div class="bg-soc-card px-3 py-1.5 border-b border-soc-border flex items-center justify-between gap-3 flex-shrink-0 rounded-t-lg select-none cursor-pointer" id="terminal-header-bar" title="Nhấp đúp chuột để phóng to / thu nhỏ toàn màn hình">
       <div class="flex items-center gap-2 whitespace-nowrap shrink-0">
         <div class="flex items-center gap-1">
@@ -505,604 +354,483 @@
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80"></span>
         </div>
         <span class="text-[11.5px] font-bold text-white font-mono flex items-center gap-2 terminal-title-text">
-          Wazuh Realtime Log Stream / Live SOC Terminal
-          <span class="text-[9px] px-1.5 py-0.2 rounded bg-soc-surface text-emerald-400 border border-emerald-500/30 font-normal badge-pill">STREAMING ACTIVE</span>
+          Wazuh &amp; Audit Real Log Stream / Live SOC Terminal
+          <span class="text-[9px] px-1.5 py-0.2 rounded bg-soc-surface text-emerald-400 border border-emerald-500/30 font-normal badge-pill">REAL LOGS ONLY</span>
         </span>
       </div>
-      
-      <!-- Terminal Controls: Interactive Level Filter Dropdown + Autoscroll + Clear + Fullscreen Toggle -->
+
       <div class="flex items-center gap-2.5 text-[10.5px] font-mono whitespace-nowrap shrink-0">
-        <!-- Interactive Level Filter Dropdown on the Bar -->
         <div class="relative flex items-center gap-1 text-slate-400">
           <span>Level:</span>
           <button type="button" id="level-filter-btn" class="bg-soc-surface hover:bg-soc-border border border-soc-border text-slate-200 px-2 py-0.5 rounded text-[10px] font-mono flex items-center gap-1.5 cursor-pointer transition select-none badge-pill">
             <span id="current-level-label" class="font-semibold text-slate-200">ALL (Mọi cấp độ)</span>
             <svg class="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
           </button>
-
-          <!-- Dropdown Options Popup -->
           <div id="level-dropdown-menu" class="hidden absolute top-full right-0 mt-1 w-48 bg-soc-card border border-soc-border rounded-lg shadow-2xl py-1 z-50 font-mono text-[10.5px]">
-            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-slate-200" data-level="ALL">
-              <span>ALL (Mọi cấp độ)</span>
-              <span class="text-emerald-400 text-[10px]" id="check-ALL">✓</span>
-            </div>
-            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-rose-400" data-level="CRIT">
-              <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>CRIT (Nghiêm trọng)</span>
-              <span class="text-rose-400 text-[10px] hidden" id="check-CRIT">✓</span>
-            </div>
-            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-amber-400" data-level="WARN">
-              <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>WARN (Cảnh báo &amp; Lỗi)</span>
-              <span class="text-amber-400 text-[10px] hidden" id="check-WARN">✓</span>
-            </div>
-            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-blue-400" data-level="INFO">
-              <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span>INFO (Thông tin)</span>
-              <span class="text-blue-400 text-[10px] hidden" id="check-INFO">✓</span>
-            </div>
-            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-emerald-400" data-level="ARCHIVE">
-              <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>ARCHIVE (Lịch sử)</span>
-              <span class="text-emerald-400 text-[10px] hidden" id="check-ARCHIVE">✓</span>
-            </div>
+            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-slate-200" data-level="ALL"><span>ALL (Mọi cấp độ)</span><span class="text-emerald-400 text-[10px]" id="check-ALL">✓</span></div>
+            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-rose-400" data-level="CRIT"><span>CRIT (Nghiêm trọng)</span><span class="text-rose-400 text-[10px] hidden" id="check-CRIT">✓</span></div>
+            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-amber-400" data-level="WARN"><span>WARN (Cảnh báo)</span><span class="text-amber-400 text-[10px] hidden" id="check-WARN">✓</span></div>
+            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-blue-400" data-level="INFO"><span>INFO (Thông tin)</span><span class="text-blue-400 text-[10px] hidden" id="check-INFO">✓</span></div>
+            <div class="level-option px-3 py-1.5 hover:bg-soc-cardHover cursor-pointer flex items-center justify-between text-emerald-400" data-level="AUDIT"><span>AUDIT (Phản ứng UFW)</span><span class="text-emerald-400 text-[10px] hidden" id="check-AUDIT">✓</span></div>
           </div>
         </div>
 
-        <!-- Autoscroll Toggle Button -->
         <button class="px-2 py-0.5 rounded bg-soc-surface hover:bg-soc-border text-slate-300 border border-soc-border text-[10px] flex items-center gap-1 cursor-pointer font-mono badge-pill transition" id="toggle-autoscroll">
           <span>Cuộn tự động:</span>
           <span class="text-emerald-400 font-bold" id="autoscroll-status">BẬT</span>
         </button>
 
-        <!-- Clear Terminal Screen -->
-        <button class="px-2 py-0.5 rounded bg-soc-surface hover:bg-soc-border text-slate-400 hover:text-white border border-soc-border text-[10px] transition cursor-pointer font-mono badge-pill" id="clear-terminal-btn">
-          Xóa màn hình
-        </button>
-
-        <!-- Fullscreen / Maximize Toggle Button -->
-        <button class="px-2.5 py-0.5 rounded bg-soc-surface hover:bg-soc-border text-blue-400 hover:text-blue-300 border border-blue-500/40 text-[10px] flex items-center gap-1 cursor-pointer font-mono badge-pill transition shadow-sm" id="toggle-terminal-fullscreen" title="Phóng to toàn màn hình (Phím tắt: F / Esc)">
-          <svg id="fs-icon-expand" class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/></svg>
-          <svg id="fs-icon-collapse" class="w-3 h-3 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 9L4 4m0 0h4m-4 0v4m11-4l-5 5m5-5h-4m4 0v4M9 15l-5 5m0 0h4m-4 0v-4m11 4l-5-5m5 5h-4m4 0v-4"/></svg>
+        <button class="px-2.5 py-0.5 rounded bg-soc-surface hover:bg-soc-border text-blue-400 hover:text-blue-300 border border-blue-500/40 text-[10px] flex items-center gap-1 cursor-pointer font-mono badge-pill transition shadow-sm" id="toggle-terminal-fullscreen" title="Phóng to toàn màn hình (F / Esc)">
           <span id="fs-button-text">Phóng to</span>
         </button>
       </div>
     </div>
 
-    <!-- Live Terminal Output Area (Newest logs on TOP, Reverse Chronological) -->
-    <div class="p-2 bg-black/90 font-mono text-[10.5px] leading-relaxed h-[88px] overflow-y-auto space-y-1 border-t border-black select-text" id="terminal-output">
-      <div class="log-row flex items-start gap-2 text-emerald-400" data-level="ARCHIVE"><span class="text-slate-400">[10:42:20]</span><span class="text-emerald-400 font-semibold">[ARCHIVE]</span><span class="text-slate-400">[Wazuh-Indexer]</span><span>query_wazuh_history complete: 9 failed attempts recorded, 0 successful sessions in 24h</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-300" data-level="INFO"><span class="text-slate-400">[10:42:19]</span><span class="text-blue-400 font-semibold">[INFO]</span><span class="text-slate-400">[Active-Response]</span><span>Deterministic Policy Engine: IP 192.168.56.102 verified against protected whitelist. Staging /usr/local/sbin/soc-block drop</span></div>
-      <div class="log-row flex items-start gap-2 text-rose-300 bg-rose-950/20 px-1 py-0.5 rounded border border-rose-900/30" data-level="CRIT"><span class="text-slate-400">[10:42:18]</span><span class="text-rose-400 font-bold">[CRIT]</span><span class="text-rose-300">[Agent-001]</span><span class="text-rose-200 font-semibold">Rule 5712 (Level 10): sshd: Multiple SSH authentication failures occurred within 2 mins from IP 192.168.56.102!</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-300" data-level="WARN"><span class="text-slate-400">[10:42:15]</span><span class="text-amber-400 font-semibold">[WARN]</span><span class="text-slate-400">[Agent-001]</span><span>sshd[28489]: Failed password for invalid user admin from 192.168.56.102 port 4440 ssh2</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-300" data-level="WARN"><span class="text-slate-400">[10:42:12]</span><span class="text-amber-400 font-semibold">[WARN]</span><span class="text-slate-400">[Agent-001]</span><span>sshd[28485]: Connection closed by authenticating user root 192.168.56.102 port 4438 [preauth]</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-300" data-level="WARN"><span class="text-slate-400">[10:42:10]</span><span class="text-amber-400 font-semibold">[WARN]</span><span class="text-slate-400">[Agent-001]</span><span>sshd[28480]: pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.168.56.102</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-300" data-level="INFO"><span class="text-slate-400">[10:42:08]</span><span class="text-blue-400 font-semibold">[INFO]</span><span class="text-slate-400">[Suricata-IDS]</span><span>suricata: Inbound stream inspection active on eth0 (192.168.56.0/24 Promiscuous mode)</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-300" data-level="INFO"><span class="text-slate-400">[10:42:04]</span><span class="text-blue-400 font-semibold">[INFO]</span><span class="text-slate-400">[Agent-001]</span><span>syscheck: Integrity checksum database synced for /etc /bin /usr/bin (3,412 files monitored)</span></div>
-      <div class="log-row flex items-start gap-2 text-slate-400" data-level="INFO"><span class="text-slate-400">[10:42:01]</span><span class="text-blue-400 font-semibold">[INFO]</span><span class="text-slate-400">[Agent-001]</span><span>wazuh-agent: Keep-alive ping acknowledged from Manager 192.168.56.101 (latency 1.4ms)</span></div>
-    </div>
+    <div class="p-2 bg-black/90 font-mono text-[10.5px] leading-relaxed h-[88px] overflow-y-auto space-y-1 border-t border-black select-text" id="terminal-output"></div>
 
-    <!-- Terminal Command Quick Bar -->
     <div class="px-3 py-1 bg-soc-card/90 border-t border-soc-border flex items-center justify-between gap-2 text-[10px] text-slate-400 font-mono flex-shrink-0 rounded-b-lg">
-      <div class="flex items-center gap-2 flex-1 min-w-[280px]">
+      <div class="flex items-center gap-2 flex-1 min-w-[240px]">
         <span class="text-emerald-400 flex items-center gap-1 font-semibold shrink-0 whitespace-nowrap">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>wazuh-control&gt;
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>soc-filter&gt;
         </span>
         <div class="relative flex-1 max-w-md">
-          <input type="text" placeholder="grep -E 'Rule 5712|sshd|drop|sudo' hoặc gõ lệnh trinh sát..." class="w-full bg-soc-surface/80 border border-soc-border rounded px-2 py-0.5 text-[10.5px] text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-soc-accentBlue">
+          <input id="terminal-grep-input" type="text" placeholder="Lọc dòng log thật theo IP, Rule, sudo, block_ip..." class="w-full bg-soc-surface/80 border border-soc-border rounded px-2 py-0.5 text-[10.5px] text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-soc-accentBlue">
         </div>
       </div>
       <div class="flex items-center gap-3 text-slate-400 text-[9.5px] shrink-0 whitespace-nowrap">
         <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Thứ tự: <span class="text-blue-400 font-bold">Mới nhất trên đầu</span></span>
-        <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Buffer: <span class="text-emerald-400 font-bold" id="log-counter">9/250</span> entries</span>
-        <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Độ trễ SIEM: <span class="text-blue-400 font-bold">1.4ms</span></span>
+        <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Hiển thị: <span class="text-emerald-400 font-bold" id="log-counter">0</span> dòng thật</span>
         <span class="hidden sm:inline text-slate-500">Phóng to: <kbd class="text-slate-300 bg-slate-800 px-1 rounded text-[8.5px]">F</kbd> • Thu nhỏ: <kbd class="text-slate-300 bg-slate-800 px-1 rounded text-[8.5px]">Esc</kbd></span>
       </div>
     </div>
   </section>
-
 </main>
 
 <!-- NOTIFICATION TOAST -->
 <aside class="fixed bottom-4 right-4 z-50 transform translate-y-24 opacity-0 transition-all duration-300 ease-out pointer-events-none" id="toast-notification">
   <div class="bg-soc-card border border-soc-border rounded-lg shadow-2xl p-3 max-w-sm flex items-start gap-2.5">
-    <div class="w-7 h-7 rounded-full flex items-center justify-center shrink-0" id="toast-icon-wrapper">
-    </div>
+    <div class="w-7 h-7 rounded-full flex items-center justify-center shrink-0" id="toast-icon-wrapper"></div>
     <div>
       <h4 class="text-xs font-bold text-white uppercase font-mono" id="toast-title">Thông báo SOC</h4>
-      <p class="text-xs text-slate-300 mt-0.5 leading-snug" id="toast-message">Lệnh phản ứng đã được thực thi.</p>
+      <p class="text-xs text-slate-300 mt-0.5 leading-snug" id="toast-message"></p>
     </div>
   </div>
 </aside>
 
-<!-- INTERACTIVE SCRIPTS -->
-<script data-purpose="incident-management">
-  const INCIDENT_DATABASE = {
-    'INC-2026-0042': {
-      title: 'SSH brute force',
-      severity: 'CAO',
-      severityClass: 'bg-rose-950 text-rose-400 border-rose-700',
-      meta: 'INC-2026-0042 • Rule 5712 (Level 10) • Wazuh alert 1730972538.081',
-      aiTitle: 'KẾT LUẬN ĐIỀU TRA AI SOC AGENT',
-      aiModelBadge: 'Ollama ReAct',
-      aiVerdictBadge: '🚨 NGUY HIỂM (Malicious)',
-      aiVerdictClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-      aiSummary: 'Tác tử AI thực hiện chu trình ReAct: Phát hiện chuỗi 9 lần nhập sai mật khẩu SSH dồn dập từ IP 192.168.56.102 trong 2 phút (Wazuh Rule 5712, Level 10). Truy vấn chỉ đọc kho lưu trữ Wazuh Archives xác nhận 0 phiên đăng nhập thành công trong 24h qua. Kết luận: Tấn công dò mật khẩu (Brute Force). Đề xuất thẩm định Policy và cách ly IP tạm thời qua UFW.',
-      endpoint: 'Ubuntu-Server (ubuntu-lab) • 001',
-      srcIp: '192.168.56.102',
-      ipLabel: 'RFC1918 (Attacker)',
-      account: 'admin / root',
-      mitre: 'T1110.001 • Brute Force',
-      timeline: [
-        { time: '10:42:18', desc: 'Wazuh SIEM tạo Alert Rule 5712, Cấp độ 10 (Vượt ngưỡng thất bại liên tiếp)' },
-        { time: '10:42:19', desc: 'Webhook Receiver tiếp nhận gói tin an toàn có token X-SOC-Token' },
-        { time: '10:42:20', desc: 'Agent gọi query_wazuh_history: 9 thất bại, 0 thành công trong 24h' }
-      ],
-      rawLog: 'Oct 24 10:42:18 ubuntu-lab sshd[28491]: Failed password for invalid user admin from 192.168.56.102 port 4440 ssh2',
-      proposalBadge: 'Cần phê duyệt UFW',
-      proposal: 'Chặn IP nguồn 192.168.56.102 trên UFW trong 15 phút. Policy Engine đã kiểm tra danh sách bảo vệ và hạn ngạch; sẵn sàng kích hoạt lệnh phản ứng.',
-      checks: [
-        'IP 192.168.56.102 không nằm trong whitelist bảo vệ (192.168.56.1, .101)',
-        'Giới hạn tần suất: 2 / 5 lần cách ly mỗi giờ (Rate Limit)',
-        'Cơ chế Active Defense UFW: Tự động gỡ sau TTL 15 phút'
-      ],
-      primaryBtnText: 'Phê duyệt chặn UFW 15 phút',
-      secondaryBtnText: 'Đánh dấu cần xem lại',
-      disclaimer: 'Thực thi qua wrapper an toàn /usr/local/sbin/soc-block • Giám sát TTL tự động.'
-    },
-    'INC-2026-0041': {
-      title: 'Sudo bất thường',
-      severity: 'TRUNG BÌNH',
-      severityClass: 'bg-amber-950 text-amber-400 border-amber-700',
-      meta: 'INC-2026-0041 • Rule 5402 (Level 6) • Wazuh alert 1730971867.054',
-      aiTitle: 'KẾT LUẬN ĐIỀU TRA AI SOC AGENT',
-      aiModelBadge: 'Ollama ReAct',
-      aiVerdictBadge: '⚠️ KHẢ NGHI (Suspicious)',
-      aiVerdictClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-      aiSummary: 'Tác tử AI phân tích telemetry: Người dùng "deploy" thực thi lệnh nguy hiểm "sudo su -" để leo thang quyền root ngoài giờ làm việc. Đối chiếu hồ sơ quyền hạn config/baseline.json, tài khoản CI/CD này chỉ được phép chạy "sudo /usr/sbin/service nginx restart". Cảnh báo leo thang đặc quyền trái phép (Rule 5402).',
-      endpoint: 'Ubuntu-Server (ubuntu-lab) • 001',
-      srcIp: '192.168.56.101',
-      ipLabel: 'Local/Host',
-      account: 'deploy',
-      mitre: 'T1548.003 • Abuse Elevation: Sudo',
-      timeline: [
-        { time: '10:31:00', desc: 'User deploy thực thi lệnh nâng quyền root qua sudo' },
-        { time: '10:31:07', desc: 'Wazuh Rule 5402 phát hiện vi phạm chính sách sudoers hợp lệ' }
-      ],
-      rawLog: 'Oct 24 10:31:07 ubuntu-lab sudo[6412]: deploy : 1 incorrect password attempt ; TTY=pts/1 ; PWD=/home/deploy ; USER=root ; COMMAND=/bin/su -',
-      proposalBadge: 'Cần xem xét phiên',
-      proposal: 'Thu hồi phiên sudo của tài khoản deploy và tạm khóa quyền leo thang root để đối soát access key.',
-      checks: [
-        'Tài khoản deploy thuộc danh mục dịch vụ CI/CD trong baseline.json',
-        'Không có yêu cầu bảo trì hạ tầng nào được phê duyệt trước',
-        'Hạn ngạch can thiệp tài khoản: Đạt chuẩn an toàn chính sách'
-      ],
-      primaryBtnText: 'Tạm khóa quyền Sudo',
-      secondaryBtnText: 'Bỏ qua cảnh báo',
-      disclaimer: 'Đối soát hồ sơ phân quyền sudoers tại /etc/sudoers.d/deploy-limits'
-    },
-    'INC-2026-0039': {
-      title: 'Tệp cấu hình thay đổi',
-      severity: 'THẤP',
-      severityClass: 'bg-blue-950 text-blue-400 border-blue-700',
-      meta: 'INC-2026-0039 • Rule 550 (Level 7) • Wazuh FIM 1730969924.011',
-      aiTitle: 'KẾT LUẬN ĐIỀU TRA AI SOC AGENT',
-      aiModelBadge: 'Wazuh FIM',
-      aiVerdictBadge: 'ℹ️ THAY ĐỔI CẤU HÌNH (Informational)',
-      aiVerdictClass: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
-      aiSummary: 'Mô-đun Syscheck / FIM phát hiện mã băm SHA256 và kích thước tệp /etc/ssh/sshd_config bị thay đổi lúc 09:58:44. Đối chiếu lịch bảo trì Ansible, không có Pull Request hạ tầng được phê duyệt trong khung giờ này. Cần đối soát tệp cấu hình baseline.',
-      endpoint: 'Ubuntu-Server (ubuntu-lab) • 001',
-      srcIp: '/etc/ssh/sshd_config',
-      ipLabel: 'FIM Target',
-      account: 'root (ansible)',
-      mitre: 'T1565 • Data Manipulation',
-      timeline: [
-        { time: '09:58:40', desc: 'Syscheck phát hiện thay đổi mã băm sha256 của tệp /etc/ssh/sshd_config' },
-        { time: '09:58:44', desc: 'Wazuh Rule 550 ghi nhận sự kiện sửa đổi tập tin hệ thống nhạy cảm' }
-      ],
-      rawLog: 'Oct 24 09:58:44 ubuntu-lab ossec: File \'/etc/ssh/sshd_config\' checksum changed from old_sha256 to new_sha256',
-      proposalBadge: 'Kiểm toán FIM',
-      proposal: 'So sánh diff tệp sshd_config với bản sao lưu baseline và xác nhận thay đổi an ninh.',
-      checks: [
-        'Tệp thuộc danh mục giám sát tính toàn vẹn FIM',
-        'Không phát hiện tiến trình backdoor chạy ngầm',
-        'Có sẵn bản sao lưu cấu hình chuẩn tại /etc/ssh/sshd_config.orig'
-      ],
-      primaryBtnText: 'Khôi phục cấu hình baseline',
-      secondaryBtnText: 'Chấp thuận thay đổi',
-      disclaimer: 'Thực hiện đối chiếu checksum với kho lưu trữ cấu hình Git / Ansible'
-    },
-    'INC-2026-0038': {
-      title: 'Tạo tài khoản lạ ngoài Baseline',
-      severity: 'CAO',
-      severityClass: 'bg-rose-950 text-rose-400 border-rose-700',
-      meta: 'INC-2026-0038 • Rule 5902 (Level 9) • Wazuh alert 1730968872.032',
-      aiTitle: 'KẾT LUẬN ĐIỀU TRA AI SOC AGENT',
-      aiModelBadge: 'Ollama ReAct',
-      aiVerdictBadge: '🚨 NGUY HIỂM (Malicious)',
-      aiVerdictClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-      aiSummary: 'Hệ thống ghi nhận sự kiện tài khoản "evil_backdoor" được khởi tạo và gán vào nhóm sudo (Wazuh Rule 5902). Đối chiếu file cấu hình chuẩn config/baseline.json phát hiện tài khoản hoàn toàn nằm ngoài danh mục quản trị viên hợp lệ. Hành vi thiết lập cửa sau (Persistence). Đề xuất thu hồi quyền và xóa user ngay lập tức.',
-      endpoint: 'Ubuntu-Server (ubuntu-lab) • 001',
-      srcIp: '192.168.56.102',
-      ipLabel: 'RFC1918',
-      account: 'evil_backdoor',
-      mitre: 'T1136.001 • Create Account: Local',
-      timeline: [
-        { time: '09:41:00', desc: 'Tiến trình useradd khởi tạo tài khoản mới: evil_backdoor' },
-        { time: '09:41:12', desc: 'Wazuh Rule 5902 phát hiện tài khoản lạ được cấp quyền sudoers' }
-      ],
-      rawLog: 'Oct 24 09:41:12 ubuntu-lab useradd[14205]: new user: name=evil_backdoor, UID=1003, GID=1003, home=/home/evil_backdoor',
-      proposalBadge: 'Cần phản ứng ngay',
-      proposal: 'Thu hồi quyền sudo và khóa tài khoản trái phép evil_backdoor khỏi máy chủ Linux ngay lập tức.',
-      checks: [
-        'Tài khoản evil_backdoor không có trong config/baseline.json được phê duyệt',
-        'Phát hiện hành vi Persistence leo thang quyền quản trị trái phép',
-        'Kích hoạt khóa tức thời qua usermod -L và thu hồi quyền sudo'
-      ],
-      primaryBtnText: 'Khóa tài khoản evil_backdoor',
-      secondaryBtnText: 'Đánh dấu điều tra sâu',
-      disclaimer: 'Thực thi kiểm toán tài khoản và bảo vệ file cấu hình /etc/passwd'
-    }
-  };
+<script>
+  window.__SOC_INITIAL_DATA__ = /*__INJECT_SOC_DATA__*/null;
+  window.__SOC_API_BASE__ = "__INJECT_API_BASE__";
+  window.__SOC_API_TOKEN__ = "__INJECT_API_TOKEN__";
 
-  document.querySelectorAll('.incident-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const incidentId = card.getAttribute('data-incident');
-      const data = INCIDENT_DATABASE[incidentId];
-      if (!data) return;
+  let CURRENT_STATE = window.__SOC_INITIAL_DATA__ || { incidents: [], terminal_logs: [], stats: {}, status: {} };
+  let SELECTED_ID = null;
+  let LIVE_POLLING = true;
+  let CURRENT_LOG_LEVEL = 'ALL';
+  let AUTO_SCROLL = true;
+  let ACTION_BUSY = false;
 
-      document.querySelectorAll('.incident-card').forEach(c => {
-        c.classList.remove('selected-incident-border', 'bg-soc-cardHover');
-        c.classList.add('bg-soc-surface/50');
-      });
-      card.classList.add('selected-incident-border', 'bg-soc-cardHover');
-      card.classList.remove('bg-soc-surface/50');
-
-      document.getElementById('detail-title').textContent = data.title;
-      const sevBadge = document.getElementById('detail-severity');
-      sevBadge.textContent = data.severity;
-      sevBadge.className = `text-[10px] font-bold px-2 py-0.5 rounded font-mono tracking-wider badge-pill ${data.severityClass}`;
-      document.getElementById('detail-meta').textContent = data.meta;
-      
-      // Update AI Box
-      document.getElementById('ai-header-title').textContent = data.aiTitle;
-      document.getElementById('ai-model-badge').textContent = data.aiModelBadge;
-      const verdictEl = document.getElementById('ai-verdict-badge');
-      verdictEl.textContent = data.aiVerdictBadge;
-      verdictEl.className = `text-[9px] px-2 py-0.2 rounded font-mono font-bold badge-pill ${data.aiVerdictClass}`;
-      document.getElementById('ai-summary-text').textContent = data.aiSummary;
-
-      // Update Metadata
-      document.getElementById('meta-endpoint').textContent = data.endpoint;
-      const srcIpSpan = document.getElementById('meta-src-ip').querySelector('span');
-      srcIpSpan.textContent = data.srcIp;
-      document.getElementById('meta-ip-label').textContent = data.ipLabel;
-      document.getElementById('meta-account').textContent = data.account;
-      document.getElementById('meta-mitre').textContent = data.mitre;
-      document.getElementById('raw-log-block').textContent = data.rawLog;
-
-      // Update Timeline
-      const timelineOl = document.getElementById('timeline-list');
-      timelineOl.innerHTML = '';
-      data.timeline.forEach(item => {
-        const li = document.createElement('li');
-        li.className = 'pl-3.5 relative';
-        li.innerHTML = `
-          <span class="absolute -left-1 top-1 w-2 h-2 rounded-full bg-blue-500 ring-2 ring-soc-card"></span>
-          <span class="font-mono text-slate-400 font-semibold text-[10px]">${item.time}</span>
-          <p class="text-slate-300 text-[10.5px]">${item.desc}</p>
-        `;
-        timelineOl.appendChild(li);
-      });
-
-      // Update Proposed Action
-      document.getElementById('response-proposal-badge').textContent = data.proposalBadge;
-      document.getElementById('response-proposal-text').textContent = data.proposal;
-      
-      const checksDiv = document.getElementById('response-checks-list');
-      checksDiv.innerHTML = '';
-      data.checks.forEach(chk => {
-        const row = document.createElement('div');
-        row.className = 'flex items-center gap-1.5 text-emerald-400';
-        row.innerHTML = `
-          <svg class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-          <span class="truncate">${chk}</span>
-        `;
-        checksDiv.appendChild(row);
-      });
-
-      document.getElementById('btn-primary-text').textContent = data.primaryBtnText;
-      document.getElementById('btn-secondary-text').textContent = data.secondaryBtnText;
-      document.getElementById('response-disclaimer').textContent = data.disclaimer;
-
-      // Reset scroll position of proposed response box so it's always at top
-      const scrollable = document.getElementById('response-action-scrollable');
-      if (scrollable) scrollable.scrollTop = 0;
-    });
-  });
-</script>
-
-<script data-purpose="actions-and-toasts">
   const toast = document.getElementById('toast-notification');
   const toastTitle = document.getElementById('toast-title');
   const toastMsg = document.getElementById('toast-message');
   const toastIcon = document.getElementById('toast-icon-wrapper');
+  let toastTimer = null;
 
   function showNotification(title, message, isSuccess = true) {
     toastTitle.textContent = title;
     toastMsg.textContent = message;
-    
     if (isSuccess) {
       toastIcon.className = "w-7 h-7 rounded-full bg-emerald-950/80 border border-emerald-500 text-emerald-400 flex items-center justify-center shrink-0";
-      toastIcon.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>`;
+      toastIcon.textContent = "✓";
     } else {
       toastIcon.className = "w-7 h-7 rounded-full bg-amber-950/80 border border-amber-500 text-amber-400 flex items-center justify-center shrink-0";
-      toastIcon.innerHTML = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>`;
+      toastIcon.textContent = "!";
     }
-
     toast.classList.remove('translate-y-24', 'opacity-0');
     toast.classList.add('translate-y-0', 'opacity-100');
-
-    setTimeout(() => {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
       toast.classList.remove('translate-y-0', 'opacity-100');
       toast.classList.add('translate-y-24', 'opacity-0');
-    }, 3500);
+    }, 4500);
   }
 
+  function pad2(n) { return String(n ?? 0).padStart(2, '0'); }
+
+  function renderHeaderAndStats(state) {
+    const st = state.status || {};
+    const stats = state.stats || {};
+
+    const wBadge = document.getElementById('wazuh-status-badge');
+    const wPing = document.getElementById('wazuh-dot-ping');
+    const wCore = document.getElementById('wazuh-dot-core');
+    const wText = document.getElementById('wazuh-status-text');
+    if (st.webhook_up) {
+      wBadge.className = "inline-flex items-center gap-1.5 bg-emerald-950/40 border border-emerald-500/40 text-emerald-400 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono badge-pill shadow-sm";
+      wPing.className = "animate-ping absolute inset-0 rounded-full bg-emerald-400 opacity-75";
+      wCore.className = "relative inline-block h-2 w-2 rounded-full bg-emerald-500";
+      wText.textContent = "Wazuh Webhook :5000 • Đang lắng nghe";
+    } else {
+      wBadge.className = "inline-flex items-center gap-1.5 bg-amber-950/40 border border-amber-500/40 text-amber-300 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono badge-pill shadow-sm";
+      wPing.className = "hidden";
+      wCore.className = "relative inline-block h-2 w-2 rounded-full bg-amber-400";
+      wText.textContent = "Wazuh Webhook :5000 • Chưa bật listener";
+    }
+
+    const oPill = document.getElementById('ollama-status-pill');
+    oPill.textContent = st.ollama_up ? `Ollama: ${st.ollama_models}` : "Ollama: Ngoại tuyến";
+    oPill.className = st.ollama_up
+      ? "text-[10.5px] font-mono text-blue-300 bg-blue-950/30 px-2 py-0.5 rounded border border-blue-500/40 badge-pill"
+      : "text-[10.5px] font-mono text-rose-300 bg-rose-950/30 px-2 py-0.5 rounded border border-rose-500/40 badge-pill";
+
+    document.getElementById('last-sync-time').textContent = `Cập nhật: ${st.synced_at || '--:--:--'}`;
+    document.getElementById('stat-incidents').textContent = pad2(stats.react_runs_count);
+    document.getElementById('stat-react-sub').textContent = stats.avg_tool_calls > 0
+      ? `TB ${stats.avg_tool_calls} tool/ca (ReAct thật)`
+      : 'Dữ liệu thật từ runs/';
+    document.getElementById('stat-high').textContent = pad2(stats.high_severity_count);
+    document.getElementById('stat-blocked').textContent = pad2(stats.active_blocks_count);
+    document.getElementById('stat-alerts').textContent = pad2(stats.wazuh_alerts_count);
+  }
+
+  function renderIncidentQueue(state) {
+    const container = document.getElementById('incident-list-container');
+    const q = (document.getElementById('quick-search-input')?.value || '').trim().toLowerCase();
+    const all = state.incidents || [];
+    const filtered = all.filter(inc => {
+      if (!q) return true;
+      const hay = `${inc.id} ${inc.title} ${inc.srcIp} ${inc.account} ${inc.meta} ${inc.mitre}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    document.getElementById('queue-count-badge').textContent = `${filtered.length} bản ghi thật`;
+    container.innerHTML = '';
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = "text-xs text-slate-400 text-center py-8 px-3 font-mono";
+      empty.textContent = all.length === 0
+        ? "Chưa có sự cố thực tế trong runs/. Hãy chạy cli.py demo --mode live-vm hoặc cli.py listen."
+        : "Không tìm thấy sự cố khớp từ khóa lọc.";
+      container.appendChild(empty);
+      return;
+    }
+
+    if (!SELECTED_ID || !filtered.some(i => i.id === SELECTED_ID)) {
+      SELECTED_ID = filtered[0].id;
+    }
+
+    filtered.forEach(inc => {
+      const isSelected = inc.id === SELECTED_ID;
+      const card = document.createElement('article');
+      card.className = `incident-card cursor-pointer p-2.5 rounded border border-soc-border hover:border-slate-500 transition ${
+        isSelected ? 'selected-incident-border bg-soc-cardHover' : 'bg-soc-surface/50 hover:bg-soc-cardHover'
+      }`;
+      card.setAttribute('data-incident', inc.id);
+
+      const topRow = document.createElement('div');
+      topRow.className = "flex items-start justify-between gap-2";
+
+      const leftDiv = document.createElement('div');
+      leftDiv.className = "min-w-0";
+
+      const h3 = document.createElement('h3');
+      h3.className = `text-xs font-semibold truncate ${isSelected ? 'text-white' : 'text-slate-200'}`;
+      h3.textContent = inc.title;
+
+      const metaP = document.createElement('p');
+      metaP.className = "text-[10px] text-slate-400 mt-0.5 font-mono truncate";
+      metaP.textContent = `${inc.shortId} • ${inc.toolCalls > 0 ? inc.toolCalls + ' tools ReAct' : 'Wazuh Alert'}`;
+
+      const subRow = document.createElement('div');
+      subRow.className = "flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-slate-400 whitespace-nowrap";
+      const ipSpan = document.createElement('span');
+      ipSpan.className = inc.isBlocked ? "text-emerald-400 font-bold" : "text-rose-400 font-bold";
+      ipSpan.textContent = inc.srcIp + (inc.isBlocked ? " [BLOCKED]" : "");
+      const sep = document.createElement('span');
+      sep.textContent = "•";
+      const timeSpan = document.createElement('span');
+      timeSpan.textContent = inc.timeShort;
+      subRow.append(ipSpan, sep, timeSpan);
+
+      leftDiv.append(h3, metaP, subRow);
+
+      const badge = document.createElement('span');
+      badge.className = `text-[10px] font-bold px-1.5 py-0.5 rounded border font-mono tracking-wider badge-pill ${inc.severityClass}`;
+      badge.textContent = inc.severity;
+
+      topRow.append(leftDiv, badge);
+      card.appendChild(topRow);
+      card.addEventListener('click', () => {
+        SELECTED_ID = inc.id;
+        renderIncidentQueue(CURRENT_STATE);
+        renderIncidentDetail(inc);
+      });
+      container.appendChild(card);
+    });
+
+    const activeInc = filtered.find(i => i.id === SELECTED_ID) || filtered[0];
+    if (activeInc) renderIncidentDetail(activeInc);
+  }
+
+  function renderIncidentDetail(data) {
+    document.getElementById('detail-title').textContent = data.title;
+    const sevBadge = document.getElementById('detail-severity');
+    sevBadge.textContent = data.severity;
+    sevBadge.className = `text-[10px] font-bold px-2 py-0.5 rounded border font-mono tracking-wider badge-pill ${data.severityClass}`;
+    document.getElementById('detail-meta').textContent = data.meta;
+    document.getElementById('detail-source-badge').textContent = data.sourceLabel;
+
+    document.getElementById('ai-header-title').textContent = data.aiTitle;
+    document.getElementById('ai-model-badge').textContent = data.aiModelBadge;
+    const verdictEl = document.getElementById('ai-verdict-badge');
+    verdictEl.textContent = data.aiVerdictBadge;
+    verdictEl.className = `text-[9px] px-2 py-0.2 rounded border font-mono font-bold badge-pill ${data.aiVerdictClass}`;
+    document.getElementById('ai-summary-text').textContent = data.aiSummary;
+
+    document.getElementById('meta-endpoint').textContent = data.endpoint;
+    document.getElementById('meta-src-ip').querySelector('span').textContent = data.srcIp;
+    document.getElementById('meta-ip-label').textContent = data.ipLabel;
+    document.getElementById('meta-account').textContent = data.account;
+    document.getElementById('meta-mitre').textContent = data.mitre;
+    document.getElementById('raw-log-block').textContent = data.rawLog;
+
+    document.getElementById('timeline-heading').textContent = data.toolCalls > 0
+      ? `Vòng lặp ReAct đa bước (${data.toolCalls} công cụ đã gọi) & Bằng chứng`
+      : 'Dòng thời gian sự kiện thực tế';
+
+    const timelineOl = document.getElementById('timeline-list');
+    timelineOl.innerHTML = '';
+    (data.timeline || []).forEach(item => {
+      const li = document.createElement('li');
+      li.className = 'pl-3.5 relative';
+      const dot = document.createElement('span');
+      dot.className = `absolute -left-1 top-1 w-2 h-2 rounded-full ring-2 ring-soc-card ${item.isTool ? 'bg-emerald-400' : 'bg-blue-500'}`;
+      const tm = document.createElement('span');
+      tm.className = 'font-mono text-blue-300 font-semibold text-[10px]';
+      tm.textContent = item.time;
+      const p = document.createElement('p');
+      p.className = 'text-slate-300 text-[10.5px] leading-snug select-text';
+      p.textContent = item.desc;
+      li.append(dot, tm, p);
+      timelineOl.appendChild(li);
+    });
+
+    const propBadge = document.getElementById('response-proposal-badge');
+    propBadge.textContent = data.proposalBadge;
+    propBadge.className = data.isBlocked
+      ? 'text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.2 rounded font-mono badge-pill'
+      : 'text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono badge-pill';
+    document.getElementById('response-proposal-text').textContent = data.proposal;
+
+    const checksDiv = document.getElementById('response-checks-list');
+    checksDiv.innerHTML = '';
+    (data.checks || []).forEach(chk => {
+      const row = document.createElement('div');
+      row.className = `flex items-center gap-1.5 ${chk.ok === false ? 'text-amber-400' : 'text-emerald-400'}`;
+      const ic = document.createElement('span');
+      ic.textContent = chk.ok === false ? '⚠' : '✓';
+      const tx = document.createElement('span');
+      tx.className = 'truncate';
+      tx.title = chk.text;
+      tx.textContent = chk.text;
+      row.append(ic, tx);
+      checksDiv.appendChild(row);
+    });
+
+    const primaryBtn = document.getElementById('btn-approve-block');
+    document.getElementById('btn-primary-text').textContent = data.primaryBtnText;
+    primaryBtn.className = data.isBlocked
+      ? "w-full bg-emerald-700 hover:bg-emerald-600 text-white font-medium py-1.5 px-2 rounded text-[11px] transition duration-150 flex items-center justify-center gap-1 cursor-pointer badge-pill"
+      : "w-full bg-rose-600 hover:bg-rose-700 text-white font-medium py-1.5 px-2 rounded text-[11px] transition duration-150 flex items-center justify-center gap-1 shadow-md shadow-rose-950/40 cursor-pointer badge-pill";
+    document.getElementById('btn-secondary-text').textContent = data.secondaryBtnText;
+    document.getElementById('response-disclaimer').textContent = data.disclaimer;
+  }
+
+  function renderTerminalLogs(state) {
+    const terminal = document.getElementById('terminal-output');
+    const grep = (document.getElementById('terminal-grep-input')?.value || '').trim().toLowerCase();
+    const logs = state.terminal_logs || [];
+    terminal.innerHTML = '';
+    let visibleCount = 0;
+
+    logs.forEach(log => {
+      if (CURRENT_LOG_LEVEL === 'CRIT' && log.level !== 'CRIT') return;
+      if (CURRENT_LOG_LEVEL === 'WARN' && log.level !== 'WARN' && log.level !== 'CRIT') return;
+      if (CURRENT_LOG_LEVEL === 'INFO' && log.level !== 'INFO') return;
+      if (CURRENT_LOG_LEVEL === 'AUDIT' && log.level !== 'AUDIT') return;
+      if (grep && !(`${log.time} ${log.level} ${log.agent} ${log.text}`).toLowerCase().includes(grep)) return;
+
+      let badgeClass = 'text-blue-400 font-semibold';
+      let rowClass = 'text-slate-300';
+      if (log.level === 'WARN') badgeClass = 'text-amber-400 font-semibold';
+      else if (log.level === 'CRIT') {
+        badgeClass = 'text-rose-400 font-bold';
+        rowClass = 'text-rose-200 bg-rose-950/20 px-1 py-0.5 rounded border border-rose-900/30';
+      } else if (log.level === 'AUDIT') {
+        badgeClass = 'text-emerald-400 font-semibold';
+        rowClass = 'text-emerald-300';
+      }
+
+      const row = document.createElement('div');
+      row.className = `log-row flex items-start gap-2 ${rowClass}`;
+      row.setAttribute('data-level', log.level);
+
+      const sTime = document.createElement('span');
+      sTime.className = 'text-slate-400 shrink-0';
+      sTime.textContent = `[${log.time}]`;
+      const sLvl = document.createElement('span');
+      sLvl.className = `${badgeClass} shrink-0`;
+      sLvl.textContent = `[${log.level}]`;
+      const sAg = document.createElement('span');
+      sAg.className = 'text-slate-400 shrink-0';
+      sAg.textContent = `[${log.agent}]`;
+      const sTxt = document.createElement('span');
+      sTxt.className = 'truncate';
+      sTxt.title = log.text;
+      sTxt.textContent = log.text;
+
+      row.append(sTime, sLvl, sAg, sTxt);
+      terminal.appendChild(row);
+      visibleCount++;
+    });
+
+    if (visibleCount === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'text-slate-400 text-center italic py-3';
+      empty.textContent = '[Không có dòng log thật khớp bộ lọc hiện tại]';
+      terminal.appendChild(empty);
+    }
+    document.getElementById('log-counter').textContent = `${visibleCount}`;
+    if (AUTO_SCROLL) terminal.scrollTop = 0;
+  }
+
+  function renderAll(state) {
+    CURRENT_STATE = state;
+    renderHeaderAndStats(state);
+    renderIncidentQueue(state);
+    renderTerminalLogs(state);
+  }
+
+  async function refreshFromBackend(silent = true) {
+    if (!window.__SOC_API_BASE__) return;
+    try {
+      const resp = await fetch(`${window.__SOC_API_BASE__}/api/soc-state`, {
+        headers: { 'X-UI-Token': window.__SOC_API_TOKEN__ }
+      });
+      if (!resp.ok) return;
+      const fresh = await resp.json();
+      renderAll(fresh);
+      if (!silent) showNotification('ĐÃ ĐỒNG BỘ', 'Đã cập nhật dữ liệu thật mới nhất từ thư mục runs/.', true);
+    } catch (e) {
+      if (!silent) showNotification('LỖI KẾT NỐI', 'Không kết nối được backend nội bộ.', false);
+    }
+  }
+
+  async function dispatchAction(actionName) {
+    if (ACTION_BUSY) return;
+    const inc = (CURRENT_STATE.incidents || []).find(i => i.id === SELECTED_ID);
+    if (!inc) return;
+    if (!window.__SOC_API_BASE__) {
+      showNotification('CHƯA KẾT NỐI API', 'Khởi chạy qua Streamlit để kích hoạt hành động thật.', false);
+      return;
+    }
+
+    ACTION_BUSY = true;
+    showNotification('ĐANG THỰC THI THẬT...', actionName === 'investigate'
+      ? 'Đang chạy vòng lặp ReAct đa bước trên Local Ollama (qwen3:4b)... (~60–80s)'
+      : `Đang gọi Policy Engine & thực thi ${actionName} cho ${inc.srcIp}...`, true);
+
+    try {
+      const resp = await fetch(`${window.__SOC_API_BASE__}/api/action`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-UI-Token': window.__SOC_API_TOKEN__ },
+        body: JSON.stringify({ action: actionName, target_ip: inc.srcIp, incident_id: inc.id, alert: inc.rawAlert || null })
+      });
+      const res = await resp.json();
+      showNotification(res.ok ? 'THÀNH CÔNG' : 'BỊ TỪ CHỐI / LỖI', res.message || 'Hoàn tất.', !!res.ok);
+      await refreshFromBackend(true);
+    } catch (e) {
+      showNotification('LỖI THỰC THI', String(e), false);
+    } finally {
+      ACTION_BUSY = false;
+    }
+  }
+
+  // Wire buttons & inputs
   document.getElementById('btn-approve-block').addEventListener('click', () => {
-    const curTitle = document.getElementById('btn-primary-text').textContent;
-    showNotification('THỰC THI PHẢN ỨNG TÁC CHIẾN', `Đã gửi chỉ thị: "${curTitle}". Lệnh đã chuyển qua Policy Engine an toàn.`, true);
+    const inc = (CURRENT_STATE.incidents || []).find(i => i.id === SELECTED_ID);
+    if (!inc) return;
+    dispatchAction(inc.isBlocked ? 'unblock_ip' : 'block_ip');
   });
 
-  document.getElementById('btn-mark-review').addEventListener('click', () => {
-    showNotification('CẬP NHẬT TRẠNG THÁI', 'Sự cố được chuyển sang trạng thái "Under Analyst Review" để đối soát thêm chứng cứ.', false);
-  });
+  document.getElementById('btn-mark-review').addEventListener('click', () => dispatchAction('investigate'));
+  document.getElementById('btn-refresh-now').addEventListener('click', () => refreshFromBackend(false));
 
   document.getElementById('btn-copy-ioc').addEventListener('click', () => {
     const ip = document.getElementById('meta-src-ip').querySelector('span').textContent;
     navigator.clipboard?.writeText(ip);
-    showNotification('ĐÃ SAO CHÉP IOC', `Đã lưu chỉ số IOC (${ip}) vào bộ nhớ tạm.`, true);
+    showNotification('ĐÃ SAO CHÉP IOC', `Đã lưu IOC (${ip}) vào bộ nhớ tạm.`, true);
   });
 
   document.getElementById('live-mode-toggle').addEventListener('click', (e) => {
+    LIVE_POLLING = !LIVE_POLLING;
     const btn = e.currentTarget;
-    btn.classList.toggle('ring-1');
-    btn.classList.toggle('ring-rose-500');
-    showNotification('CHẾ ĐỘ TRỰC CA', 'Đã chuyển đổi trạng thái phiên trực SOC Tier-1 (Live Stream Active).', true);
+    btn.classList.toggle('ring-1', LIVE_POLLING);
+    btn.classList.toggle('ring-rose-500', LIVE_POLLING);
+    document.getElementById('live-mode-label').textContent = LIVE_POLLING ? 'Trực ca (3s): BẬT' : 'Trực ca (3s): TẮT';
+    document.getElementById('live-dot').classList.toggle('animate-pulse', LIVE_POLLING);
+    showNotification('CHẾ ĐỘ TRỰC CA', LIVE_POLLING ? 'Đã BẬT đồng bộ dữ liệu thật mỗi 3 giây.' : 'Đã TẠM DỪNG tự đồng bộ.', LIVE_POLLING);
   });
-</script>
 
-<script data-purpose="terminal-and-filters">
-  const terminal = document.getElementById('terminal-output');
-  const autoScrollBtn = document.getElementById('toggle-autoscroll');
-  const autoScrollStatus = document.getElementById('autoscroll-status');
-  const clearBtn = document.getElementById('clear-terminal-btn');
+  document.getElementById('quick-search-input').addEventListener('input', () => renderIncidentQueue(CURRENT_STATE));
+  document.getElementById('terminal-grep-input').addEventListener('input', () => renderTerminalLogs(CURRENT_STATE));
+
+  // Terminal fullscreen, level filter, autoscroll
   const terminalSection = document.getElementById('live-terminal-panel');
   const toggleFsBtn = document.getElementById('toggle-terminal-fullscreen');
   const fsText = document.getElementById('fs-button-text');
-  const fsIconExpand = document.getElementById('fs-icon-expand');
-  const fsIconCollapse = document.getElementById('fs-icon-collapse');
-
-  let autoScroll = true;
-  let currentLogLevel = 'ALL';
-
-  // 1. Fullscreen Maximize / Docked Toggle
   function toggleTerminalFullscreen() {
     const isMax = terminalSection.classList.toggle('terminal-maximized');
-    if (isMax) {
-      fsText.textContent = 'Thu nhỏ';
-      fsIconExpand.classList.add('hidden');
-      fsIconCollapse.classList.remove('hidden');
-      toggleFsBtn.classList.remove('text-blue-400', 'border-blue-500/40');
-      toggleFsBtn.classList.add('bg-rose-950/60', 'border-rose-600/60', 'text-rose-300');
-    } else {
-      fsText.textContent = 'Phóng to';
-      fsIconExpand.classList.remove('hidden');
-      fsIconCollapse.classList.add('hidden');
-      toggleFsBtn.classList.remove('bg-rose-950/60', 'border-rose-600/60', 'text-rose-300');
-      toggleFsBtn.classList.add('text-blue-400', 'border-blue-500/40');
-    }
-    if (autoScroll) {
-      setTimeout(() => { terminal.scrollTop = 0; }, 100);
-    }
+    fsText.textContent = isMax ? 'Thu nhỏ' : 'Phóng to';
   }
-
   toggleFsBtn.addEventListener('click', toggleTerminalFullscreen);
-
-  const terminalHeaderBar = document.getElementById('terminal-header-bar');
-  if (terminalHeaderBar) {
-    terminalHeaderBar.addEventListener('dblclick', (e) => {
-      // Bỏ qua nếu bấm vào nút điều khiển hoặc dropdown
-      if (e.target.closest('button') || e.target.closest('#level-dropdown-menu')) return;
-      toggleTerminalFullscreen();
-    });
-  }
-
-  // Keyboard shortcut F (toggle) and Esc (minimize)
+  document.getElementById('terminal-header-bar').addEventListener('dblclick', (e) => {
+    if (e.target.closest('button') || e.target.closest('#level-dropdown-menu')) return;
+    toggleTerminalFullscreen();
+  });
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      toggleTerminalFullscreen();
-    } else if (e.key === 'Escape' && terminalSection.classList.contains('terminal-maximized')) {
-      toggleTerminalFullscreen();
-    }
+    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); toggleTerminalFullscreen(); }
+    else if (e.key === 'Escape' && terminalSection.classList.contains('terminal-maximized')) toggleTerminalFullscreen();
   });
 
-  // 2. Interactive Level Filter Dropdown on the Bar
-  const levelDropdownBtn = document.getElementById('level-filter-btn');
-  const levelDropdownMenu = document.getElementById('level-dropdown-menu');
-  const currentLevelLabel = document.getElementById('current-level-label');
-
-  levelDropdownBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    levelDropdownMenu.classList.toggle('hidden');
-  });
-
-  document.addEventListener('click', () => {
-    levelDropdownMenu.classList.add('hidden');
-  });
-
-  function applyLogLevelFilter(level) {
-    currentLogLevel = level;
-    
-    // Update active checkmarks in menu
-    ['ALL', 'CRIT', 'WARN', 'INFO', 'ARCHIVE'].forEach(lvl => {
-      const chk = document.getElementById(`check-${lvl}`);
-      if (chk) {
-        if (lvl === level) chk.classList.remove('hidden');
-        else chk.classList.add('hidden');
-      }
-    });
-
-    // Update label text and styling on the bar
-    if (level === 'ALL') {
-      currentLevelLabel.textContent = 'ALL (Mọi cấp độ)';
-      currentLevelLabel.className = 'font-semibold text-slate-200';
-    } else if (level === 'CRIT') {
-      currentLevelLabel.textContent = 'CRIT (Nghiêm trọng)';
-      currentLevelLabel.className = 'font-bold text-rose-400';
-    } else if (level === 'WARN') {
-      currentLevelLabel.textContent = 'WARN (Cảnh báo)';
-      currentLevelLabel.className = 'font-semibold text-amber-400';
-    } else if (level === 'INFO') {
-      currentLevelLabel.textContent = 'INFO (Thông tin)';
-      currentLevelLabel.className = 'font-semibold text-blue-400';
-    } else if (level === 'ARCHIVE') {
-      currentLevelLabel.textContent = 'ARCHIVE (Lịch sử)';
-      currentLevelLabel.className = 'font-semibold text-emerald-400';
-    }
-
-    // Filter all rows in terminal output
-    const rows = terminal.querySelectorAll('.log-row');
-    let visibleCount = 0;
-    rows.forEach(row => {
-      const rowLevel = row.getAttribute('data-level') || 'INFO';
-      let isVisible = false;
-
-      if (level === 'ALL') {
-        isVisible = true;
-      } else if (level === 'CRIT') {
-        isVisible = (rowLevel === 'CRIT');
-      } else if (level === 'WARN') {
-        isVisible = (rowLevel === 'WARN' || rowLevel === 'CRIT');
-      } else if (level === 'INFO') {
-        isVisible = (rowLevel === 'INFO');
-      } else if (level === 'ARCHIVE') {
-        isVisible = (rowLevel === 'ARCHIVE');
-      }
-
-      if (isVisible) {
-        row.style.display = 'flex';
-        visibleCount++;
-      } else {
-        row.style.display = 'none';
-      }
-    });
-
-    const counter = document.getElementById('log-counter');
-    if (counter) counter.textContent = `${visibleCount}/250`;
-
-    if (autoScroll) {
-      terminal.scrollTop = 0;
-    }
-  }
-
+  const levelBtn = document.getElementById('level-filter-btn');
+  const levelMenu = document.getElementById('level-dropdown-menu');
+  const levelLabel = document.getElementById('current-level-label');
+  levelBtn.addEventListener('click', (e) => { e.stopPropagation(); levelMenu.classList.toggle('hidden'); });
+  document.addEventListener('click', () => levelMenu.classList.add('hidden'));
   document.querySelectorAll('.level-option').forEach(opt => {
     opt.addEventListener('click', (e) => {
       e.stopPropagation();
-      const lvl = opt.getAttribute('data-level');
-      applyLogLevelFilter(lvl);
-      levelDropdownMenu.classList.add('hidden');
+      CURRENT_LOG_LEVEL = opt.getAttribute('data-level');
+      ['ALL', 'CRIT', 'WARN', 'INFO', 'AUDIT'].forEach(lvl => {
+        const chk = document.getElementById(`check-${lvl}`);
+        if (chk) chk.classList.toggle('hidden', lvl !== CURRENT_LOG_LEVEL);
+      });
+      levelLabel.textContent = CURRENT_LOG_LEVEL === 'ALL' ? 'ALL (Mọi cấp độ)' : CURRENT_LOG_LEVEL;
+      levelMenu.classList.add('hidden');
+      renderTerminalLogs(CURRENT_STATE);
     });
   });
 
-  // 3. Autoscroll & Clear Controls
-  autoScrollBtn.addEventListener('click', () => {
-    autoScroll = !autoScroll;
-    autoScrollStatus.textContent = autoScroll ? 'BẬT' : 'TẮT';
-    autoScrollStatus.className = autoScroll ? 'text-emerald-400 font-bold' : 'text-slate-400 font-bold';
+  document.getElementById('toggle-autoscroll').addEventListener('click', () => {
+    AUTO_SCROLL = !AUTO_SCROLL;
+    document.getElementById('autoscroll-status').textContent = AUTO_SCROLL ? 'BẬT' : 'TẮT';
   });
 
-  clearBtn.addEventListener('click', () => {
-    terminal.innerHTML = '<div class="text-slate-400 text-center italic py-3">[Màn hình ghi nhật ký đã được xóa bởi chuyên viên trực ca]</div>';
-    const counter = document.getElementById('log-counter');
-    if (counter) counter.textContent = '0/250';
-  });
-
-  // 4. Realtime Log Stream Simulation
-  const sampleRandomLogs = [
-    { level: 'INFO', agent: 'Agent-001', text: 'wazuh-agent: Keep-alive ping acknowledged from Manager 192.168.56.101 (latency 1.4ms)' },
-    { level: 'WARN', agent: 'Agent-001', text: 'auditd: SYSCALL arch=c000003e syscall=59 success=yes exe="/bin/su" comm="su"' },
-    { level: 'INFO', agent: 'Suricata-IDS', text: 'suricata: 0 alerts triggered in the last 60 seconds interval on eth0' },
-    { level: 'WARN', agent: 'Agent-001', text: 'sshd[28495]: Connection closed by authenticating user root 192.168.56.102 [preauth]' },
-    { level: 'CRIT', agent: 'Agent-001', text: 'Rule 5712: Repeated failed authentications threshold exceeded on IP 192.168.56.102' },
-    { level: 'INFO', agent: 'Active-Response', text: 'UFW Wrapper: /usr/local/sbin/soc-block check_ip 192.168.56.102 passed whitelist guardrail' },
-    { level: 'ARCHIVE', agent: 'Wazuh-Indexer', text: 'wazuh-archive: Historical verification complete for IP 192.168.56.102 (0 prior sessions)' }
-  ];
-
-  setInterval(() => {
-    const now = new Date();
-    const timeStr = now.toTimeString().split(' ')[0];
-    const log = sampleRandomLogs[Math.floor(Math.random() * sampleRandomLogs.length)];
-    
-    let badgeClass = 'text-blue-400 font-semibold';
-    let rowClass = 'text-slate-300';
-    if (log.level === 'WARN') {
-      badgeClass = 'text-amber-400 font-semibold';
-    } else if (log.level === 'CRIT') {
-      badgeClass = 'text-rose-400 font-bold';
-      rowClass = 'text-rose-200 bg-rose-950/20 px-1 py-0.5 rounded border border-rose-900/30';
-    } else if (log.level === 'ARCHIVE') {
-      badgeClass = 'text-emerald-400 font-semibold';
-      rowClass = 'text-emerald-400';
-    }
-
-    const logRow = document.createElement('div');
-    logRow.className = `log-row log-new-entry flex items-start gap-2 ${rowClass}`;
-    logRow.setAttribute('data-level', log.level);
-    logRow.innerHTML = `
-      <span class="text-slate-400 font-mono">[${timeStr}]</span>
-      <span class="${badgeClass}">[${log.level}]</span>
-      <span class="text-slate-400 font-mono">[${log.agent}]</span>
-      <span class="font-mono text-slate-300 truncate">${log.text}</span>
-    `;
-
-    // Filter check on new row
-    let shouldShow = true;
-    if (currentLogLevel === 'CRIT' && log.level !== 'CRIT') shouldShow = false;
-    else if (currentLogLevel === 'WARN' && log.level !== 'WARN' && log.level !== 'CRIT') shouldShow = false;
-    else if (currentLogLevel === 'INFO' && log.level !== 'INFO') shouldShow = false;
-    else if (currentLogLevel === 'ARCHIVE' && log.level !== 'ARCHIVE') shouldShow = false;
-
-    if (!shouldShow) {
-      logRow.style.display = 'none';
-    }
-
-    // THỨ TỰ MỚI NHẤT TRÊN ĐẦU: Chèn dòng log mới nhất vào vị trí đầu tiên
-    terminal.insertBefore(logRow, terminal.firstChild);
-
-    // Xóa dòng log cũ nhất ở cuối danh sách nếu danh sách vượt quá 80 dòng
-    if (terminal.children.length > 80) {
-      terminal.removeChild(terminal.lastElementChild);
-    }
-
-    const counter = document.getElementById('log-counter');
-    if (counter) {
-      const vis = terminal.querySelectorAll('.log-row:not([style*="display: none"])').length;
-      counter.textContent = `${vis}/250`;
-    }
-
-    // Giữ màn hình ở dòng mới nhất trên đầu khi bật tự động cuộn
-    if (autoScroll && shouldShow) {
-      terminal.scrollTop = 0;
-    }
-  }, 4200);
-
-  setInterval(() => {
-    const timeEl = document.getElementById('last-sync-time');
-    if (timeEl) {
-      const d = new Date();
-      timeEl.textContent = `Cập nhật: ${d.toTimeString().split(' ')[0]}`;
-    }
-  }, 1000);
+  // Initial render + live 3s sync
+  renderAll(CURRENT_STATE);
+  setInterval(() => { if (LIVE_POLLING && !ACTION_BUSY) refreshFromBackend(true); }, 3000);
 </script>
-
 </body>
 </html>

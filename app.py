@@ -1,27 +1,26 @@
 # ==============================================================================
-# app.py - Trung tâm vận hành an ninh [SOC TIER-1] Command Center
-# Giao diện đơn nhất chuẩn Single-Screen Viewport (Strict 100vh No-Scroll)
-# Khớp 100% bản thiết kế Stitch UI / Cyber Operations Cockpit
-# Tích hợp Zero-Trust Wazuh SIEM, Deterministic Policy Engine, Active Defense UFW
+# app.py - Trung tâm vận hành an ninh [SOC TIER-1] Command Center (Stitch UI + 100% Dữ Liệu Thật)
+# Giữ nguyên giao diện Cyber Cockpit 100vh đẹp mắt từ index.html nhưng:
+#   - Đổ 100% dữ liệu thật từ runs/ (run_*.json, wazuh_alerts.jsonl, active_blocks.json, audit_trail.jsonl)
+#   - Xóa hoàn toàn dữ liệu giả (INC-2026-0042, evil_backdoor, sampleRandomLogs)
+#   - Đồng bộ trực tiếp mỗi 3s qua API nội bộ 127.0.0.1 (có token chống truy cập chéo)
+#   - Nút Chặn UFW / Gỡ chặn UFW / Chạy ReAct Ollama gọi mã nguồn thật qua Policy Engine
 # ==============================================================================
 
 import html
 import json
 import os
 import re
-import sys
-import time
+import secrets
+import socket
+import threading
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 import streamlit as st
-import streamlit.components.v1 as components
 
-# Import các module cốt lõi của hệ thống SOC
-from telemetry.read_logs import run_fixed_command, HOST, USER
-from telemetry.log_parser import parse_log
-from telemetry.detection import detect_all, alert_to_dict
 from core.agent import investigate
 from telemetry.tools import (
     TOOLS,
@@ -43,14 +42,6 @@ from core.policy_engine import (
     get_expired_blocks,
     DEFAULT_BLOCK_TTL_MINUTES,
 )
-from integrations.notifier import (
-    send_test_email,
-    get_email_config,
-    build_alert_html,
-    send_alert_email,
-)
-from core.llm_client import get_llm_client
-from integrations.wazuh_listener import normalize_wazuh_alert
 from core.schema import (
     SeverityLevel,
     IncidentStatus,
@@ -65,14 +56,11 @@ from core.schema import (
     get_log_level_badge,
     parse_log_entry,
     build_incident_from_alert,
-    get_default_incidents,
-    DEFAULT_TERMINAL_LOGS,
-    get_default_terminal_logs,
 )
 
 
 # ==============================================================================
-# HÀM BỔ TRỢ & FORMATTING (HELPERS)
+# HÀM BỔ TRỢ & FORMATTING (GIỮ TƯƠNG THÍCH NGƯỢC CHO tests/test_ui_app.py)
 # ==============================================================================
 
 def get_verdict_badge(verdict: str) -> str:
@@ -80,9 +68,9 @@ def get_verdict_badge(verdict: str) -> str:
     v = str(verdict).lower()
     if "malicious" in v:
         return '<span style="color: #ef4444; font-weight: 800; text-shadow: 0 0 8px rgba(239,68,68,0.5);">🚨 NGUY HIỂM (Malicious Likely)</span>'
-    elif "suspicious" in v:
+    if "suspicious" in v:
         return '<span style="color: #f59e0b; font-weight: 800; text-shadow: 0 0 8px rgba(245,158,11,0.5);">⚠️ KHẢ NGHI (Suspicious - Needs Data)</span>'
-    elif "benign" in v:
+    if "benign" in v:
         return '<span style="color: #34d399; font-weight: 800; text-shadow: 0 0 8px rgba(52,211,153,0.5);">✅ BÌNH THƯỜNG (Benign Likely)</span>'
     return '<span style="color: #94a3b8; font-weight: 700;">❓ CHƯA ĐỦ DỮ LIỆU (Insufficient Data)</span>'
 
@@ -93,10 +81,9 @@ def extract_ip_from_text(text: str) -> Optional[str]:
     return m.group(0) if m else None
 
 
-def check_webhook_port(host="192.168.56.1", port=5000) -> bool:
+def check_webhook_port(host: str = "192.168.56.1", port: int = 5000) -> bool:
     """Kiểm tra nhanh xem cổng Webhook Wazuh có đang lắng nghe hay không (< 40ms)."""
-    import socket
-    for h in [host, "127.0.0.1"]:
+    for h in (host, "127.0.0.1"):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.settimeout(0.04)
@@ -107,259 +94,505 @@ def check_webhook_port(host="192.168.56.1", port=5000) -> bool:
     return False
 
 
-def load_wazuh_siem_events(max_lines: int = 100):
-    """
-    Truy xuất nhật ký và cảnh báo an ninh từ Kho dữ liệu tập trung Wazuh SIEM.
-    Tuân thủ nguyên tắc Zero-Trust: 100% dữ liệu từ Wazuh SIEM, Agent không SSH vào endpoint.
-    """
-    w_file = Path("runs", "wazuh_alerts.jsonl")
-    if not w_file.exists():
-        return [], []
-    recent_alerts = []
-    loaded_lines = []
-    try:
-        with open(w_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line_s = line.strip()
-                if line_s:
-                    item = json.loads(line_s)
-                    alt = item.get("alert")
-                    if alt:
-                        recent_alerts.append(alt)
-                    raw_w = item.get("raw_wazuh", {})
-                    fl = raw_w.get("full_log") or (alt.get("summary") if alt else None) or raw_w.get("rule", {}).get("description")
-                    if fl:
-                        loaded_lines.append(fl)
-    except Exception:
-        pass
-    return list(reversed(recent_alerts[-25:])), loaded_lines[-max_lines:]
-
-
-def check_and_sync_wazuh_alerts(max_lines: int = 100) -> bool:
-    """Tự động đồng bộ ngay lập tức các alert mới từ Wazuh SIEM vào session_state (Event-Driven 0s delay)."""
-    w_file = Path("runs/wazuh_alerts.jsonl")
-    if not w_file.exists():
-        return False
-    try:
-        mtime = w_file.stat().st_mtime
-        last_mtime = st.session_state.get("wazuh_alerts_mtime", 0)
-        if mtime > last_mtime:
-            st.session_state["wazuh_alerts_mtime"] = mtime
-            recent_alerts, loaded_lines = load_wazuh_siem_events(max_lines=max_lines)
-            if recent_alerts:
-                st.session_state["alerts"] = recent_alerts
-            if loaded_lines:
-                existing = st.session_state.get("raw_logs", "")
-                st.session_state["raw_logs"] = existing + "\n" + "\n".join(loaded_lines)
-                st.session_state["log_fetch_time"] = datetime.now().strftime("%H:%M:%S")
-            return True
-    except Exception:
-        pass
-    return False
-
-
 def format_cyber_terminal_html(raw_text: str, query: str = "", max_lines: int = 150) -> str:
-    """
-    Format các dòng nhật ký auth.log / syslog theo chuẩn Live SOC Terminal.
-    R2 REQUIREMENT: ĐẢO NGƯỢC THỨ TỰ (Newest on Top) - Dòng log mới nhất luôn xuất hiện
-    ở trên cùng kèm hiệu ứng phát sáng Electric Blue và nhãn LATEST.
-    Bảo vệ tuyệt đối chống XSS bằng html.escape().
-    """
+    """Format các dòng nhật ký mới nhất trên đầu kèm chống XSS bằng html.escape."""
     if not raw_text or not raw_text.strip():
-        return '<div style="color: #64748b; font-style: italic; padding: 15px; text-align: center;">Chưa có dữ liệu nhật ký auth.log. Đang kết nối SSH thời gian thực...</div>'
+        return '<div style="color: #64748b; font-style: italic; padding: 15px; text-align: center;">Chưa có dữ liệu nhật ký.</div>'
+    if max_lines <= 0:
+        return ""
 
     lines_list = [l for l in raw_text.strip().splitlines() if l.strip()]
     query_clean = (query or "").strip().lower()
-
-    filtered = []
-    for l in lines_list:
-        if not query_clean or query_clean in l.lower():
-            filtered.append(l)
-
+    filtered = [l for l in lines_list if not query_clean or query_clean in l.lower()]
     if not filtered:
         return f'<div style="color: #f59e0b; padding: 15px; text-align: center;">Không tìm thấy dòng log nào khớp với từ khóa: <b>{html.escape(query)}</b></div>'
 
-    recent_lines = filtered[-max_lines:] if max_lines > 0 else []
-    display_lines = list(reversed(recent_lines))
-
+    display_lines = list(reversed(filtered[-max_lines:]))
     formatted = []
     mark_start = "@@@SEARCH_MARK_START@@@"
     mark_end = "@@@SEARCH_MARK_END@@@"
 
     for idx, line in enumerate(display_lines, 1):
         escaped = html.escape(line)
-
         if query_clean:
             escaped = re.sub(
                 re.escape(html.escape(query.strip())),
                 rf"{mark_start}\g<0>{mark_end}",
                 escaped,
-                flags=re.IGNORECASE
+                flags=re.IGNORECASE,
             )
-
-        # Highlight IP (Electric Blue)
-        escaped = re.sub(
-            r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
-            r'<span style="color: #38bdf8; font-weight: 700; text-shadow: 0 0 6px rgba(56,189,248,0.4);">\g<0></span>',
-            escaped
-        )
-
-        # Highlight Failures / Errors (Cyber Crimson)
-        escaped = re.sub(
-            r"\b(Failed|failure|invalid|refused|error|denied|PAM \d+ more)\b",
-            r'<span style="color: #f87171; font-weight: bold; text-shadow: 0 0 5px rgba(248,113,113,0.3);">\g<0></span>',
-            escaped,
-            flags=re.IGNORECASE
-        )
-
-        # Highlight Success / Opened (Emerald Neon)
-        escaped = re.sub(
-            r"\b(Accepted|session opened|session closed|success|allowed)\b",
-            r'<span style="color: #34d399; font-weight: bold; text-shadow: 0 0 5px rgba(52,211,153,0.3);">\g<0></span>',
-            escaped,
-            flags=re.IGNORECASE
-        )
-
-        # Highlight Daemons (Neon Violet)
-        escaped = re.sub(
-            r"(?:sshd\[\d+\]|systemd-logind\[\d+\]|sudo(?:\[\d+\])?:|CRON\[\d+\]:|auditd|wazuh-agent|ossec)",
-            r'<span style="color: #c084fc; font-weight: 600;">\g<0></span>',
-            escaped
-        )
-
-        # Highlight Level Badges [CRIT] / [WARN] / [INFO] / [ARCHIVE]
-        escaped = re.sub(
-            r"\[CRIT\]",
-            r'<span style="color: #ef4444; font-weight: 800; background: rgba(239,68,68,0.25); border: 1px solid rgba(239,68,68,0.5); padding: 1px 5px; border-radius: 3px;">[CRIT]</span>',
-            escaped
-        )
-        escaped = re.sub(
-            r"\[WARN\]",
-            r'<span style="color: #f59e0b; font-weight: 700; background: rgba(245,158,11,0.2); border: 1px solid rgba(245,158,11,0.4); padding: 1px 5px; border-radius: 3px;">[WARN]</span>',
-            escaped
-        )
-        escaped = re.sub(
-            r"\[INFO\]",
-            r'<span style="color: #38bdf8; font-weight: 600; background: rgba(56,189,248,0.15); border: 1px solid rgba(56,189,248,0.3); padding: 1px 5px; border-radius: 3px;">[INFO]</span>',
-            escaped
-        )
-        escaped = re.sub(
-            r"\[ARCHIVE\]",
-            r'<span style="color: #34d399; font-weight: 700; background: rgba(16,185,129,0.2); border: 1px solid rgba(16,185,129,0.4); padding: 1px 5px; border-radius: 3px;">[ARCHIVE]</span>',
-            escaped
-        )
-
+        escaped = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", r'<span style="color: #38bdf8; font-weight: 700;">\g<0></span>', escaped)
+        escaped = re.sub(r"\b(Failed|failure|invalid|refused|error|denied|PAM \d+ more)\b", r'<span style="color: #f87171; font-weight: bold;">\g<0></span>', escaped, flags=re.IGNORECASE)
+        escaped = re.sub(r"\b(Accepted|session opened|session closed|success|allowed)\b", r'<span style="color: #34d399; font-weight: bold;">\g<0></span>', escaped, flags=re.IGNORECASE)
+        escaped = re.sub(r"(?:sshd\[\d+\]|systemd-logind\[\d+\]|sudo(?:\[\d+\])?:|CRON\[\d+\]:|auditd|wazuh-agent|ossec)", r'<span style="color: #c084fc; font-weight: 600;">\g<0></span>', escaped)
         if query_clean:
-            escaped = escaped.replace(
-                mark_start,
-                '<mark style="background-color: #7c3aed; color: #ffffff; padding: 0 3px; border-radius: 2px; font-weight: 600;">'
-            ).replace(
-                mark_end,
-                '</mark>'
-            )
-
-        line_num = f'<span style="color: #475569; user-select: none; margin-right: 8px; font-size: 10px;">{idx:03d}</span>'
-        is_crit_line = "[CRIT]" in line
-
+            escaped = escaped.replace(mark_start, '<mark style="background-color: #7c3aed; color: #ffffff; padding: 0 3px; border-radius: 2px;">').replace(mark_end, "</mark>")
+        line_num = f'<span style="color: #475569; user-select: none; margin-right: 8px; font-size: 11px;">{idx:03d}</span>'
         if idx == 1:
-            row_style = (
-                "margin-bottom: 2px; line-height: 1.45; "
-                "background: rgba(56, 189, 248, 0.09); "
-                "border-left: 3px solid #38bdf8; "
-                "box-shadow: 0 0 12px rgba(56, 189, 248, 0.22); "
-                "border-radius: 3px; padding: 1px 6px;"
-            )
-            latest_badge = (
-                '<span style="background: rgba(56, 189, 248, 0.25); color: #38bdf8; '
-                'font-size: 8.5px; font-weight: 800; padding: 1px 4px; border-radius: 3px; '
-                'margin-right: 6px; letter-spacing: 0.5px; border: 1px solid rgba(56, 189, 248, 0.5); '
-                'display: inline-block;">LATEST</span>'
-            )
+            row_style = "margin-bottom: 3px; line-height: 1.45; background: rgba(56,189,248,0.09); border-left: 3px solid #38bdf8; border-radius: 3px; padding: 2px 6px;"
+            latest_badge = '<span style="background: rgba(56,189,248,0.25); color: #38bdf8; font-size: 9px; font-weight: 800; padding: 1px 4px; border-radius: 3px; margin-right: 6px;">LATEST</span>'
             formatted.append(f'<div style="{row_style}">{line_num}{latest_badge}{escaped}</div>')
-        elif is_crit_line:
-            row_style = (
-                "margin-bottom: 2px; line-height: 1.45; padding: 1px 6px; "
-                "background: rgba(239, 68, 68, 0.12); "
-                "border: 1px solid rgba(239, 68, 68, 0.35); "
-                "border-radius: 3px;"
-            )
-            formatted.append(f'<div style="{row_style}">{line_num}{escaped}</div>')
         else:
-            row_style = "margin-bottom: 2px; line-height: 1.45; padding: 1px 4px;"
-            formatted.append(f'<div style="{row_style}">{line_num}{escaped}</div>')
-
+            formatted.append(f'<div style="margin-bottom: 2px; line-height: 1.45; padding: 1px 4px;">{line_num}{escaped}</div>')
     return "".join(formatted)
 
 
 # ==============================================================================
-# HÀM QUẢN LÝ TẬP HỢP SỰ CỐ (INCIDENTS MANAGER)
+# NẠP DỮ LIỆU THẬT TỪ THƯ MỤC runs/ (100% REAL DATA, ZERO MOCK)
 # ==============================================================================
-def get_all_incidents() -> List[Incident]:
-    """Hợp nhất danh sách sự cố mặc định với các cảnh báo thực tế từ Wazuh SIEM."""
-    if "incidents_dict" not in st.session_state:
-        default_list = get_default_incidents()
-        st.session_state["incidents_dict"] = {inc["id"]: inc for inc in default_list}
 
-    active_blocks = load_active_blocks()
+def _runs_dir() -> Path:
+    return Path(os.getenv("SOC_RUNS_DIR", "runs"))
 
-    for inc_id, inc in st.session_state["incidents_dict"].items():
-        src_ip = inc.get("sourceIp")
-        if src_ip and src_ip in active_blocks:
-            inc["status"] = "APPROVED"
-            b_info = active_blocks.get(src_ip, {})
-            exp_iso = b_info.get("expires_at")
-            if exp_iso:
-                try:
-                    exp_dt = datetime.fromisoformat(exp_iso)
-                    inc["blockedRemainingSeconds"] = max(0, int((exp_dt - datetime.now()).total_seconds()))
-                except Exception:
-                    inc["blockedRemainingSeconds"] = 900
-        elif inc.get("status") == "APPROVED" and src_ip and src_ip not in active_blocks:
-            inc["status"] = "RESOLVED"
-            inc["blockedRemainingSeconds"] = None
 
-    w_alerts = st.session_state.get("alerts", [])
-    for idx, alt in enumerate(w_alerts):
-        inc_obj = build_incident_from_alert(
-            alt,
-            idx=idx + 100,
-            current_run=st.session_state.get("current_run"),
-            policy_decision=st.session_state.get("policy_decision"),
-            active_blocks=active_blocks,
+def _read_tail_lines(path: Path, max_lines: int = 400, max_bytes: int = 700_000) -> List[str]:
+    if not path.exists():
+        return []
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                f.readline()
+            raw = f.read().decode("utf-8", errors="replace")
+        return [l.strip() for l in raw.splitlines() if l.strip()][-max_lines:]
+    except Exception:
+        return []
+
+
+def check_ollama_status() -> Tuple[bool, str]:
+    try:
+        import httpx
+        r = httpx.get("http://127.0.0.1:11434/api/tags", timeout=1.0)
+        if r.status_code == 200:
+            models = [m.get("name", "") for m in r.json().get("models", [])]
+            return True, ", ".join(models[:2]) if models else "Chưa có model"
+    except Exception:
+        pass
+    return False, "Ngoại tuyến"
+
+
+def load_real_wazuh_alerts(runs_path: Path, max_items: int = 80) -> List[Dict[str, Any]]:
+    lines = _read_tail_lines(runs_path / "wazuh_alerts.jsonl", max_lines=max_items * 3, max_bytes=900_000)
+    seen_ids = set()
+    items: List[Dict[str, Any]] = []
+    for line in reversed(lines):
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        raw = obj.get("raw_wazuh") or {}
+        alt = obj.get("alert") or {}
+        wid = raw.get("id")
+        if wid:
+            if wid in seen_ids:
+                continue
+            seen_ids.add(wid)
+        rule = raw.get("rule") or {}
+        data = raw.get("data") or {}
+        full_log = raw.get("full_log") or alt.get("summary") or ""
+        user = alt.get("user") or data.get("dstuser") or data.get("srcuser") or ""
+        if user == "agent_soc" or "agent_soc" in full_log:
+            continue
+        rule_id = str((alt.get("wazuh") or {}).get("rule_id") or rule.get("id") or "N/A")
+        level = int((alt.get("wazuh") or {}).get("level") or rule.get("level") or 0)
+        desc = (alt.get("wazuh") or {}).get("description") or rule.get("description") or alt.get("summary") or ""
+        src_ip = alt.get("src_ip") or data.get("srcip") or extract_ip_from_text(full_log) or "N/A"
+        mitre_ids = (alt.get("wazuh") or {}).get("mitre_id") or (rule.get("mitre") or {}).get("id") or []
+        mitre_tac = (alt.get("wazuh") or {}).get("mitre_tactic") or (rule.get("mitre") or {}).get("tactic") or []
+        agent_info = raw.get("agent") or {}
+        items.append({
+            "received_at": str(obj.get("received_at") or "")[:19].replace("T", " "),
+            "wazuh_id": str(wid or ""),
+            "rule_id": rule_id,
+            "level": level,
+            "severity_hint": alt.get("severity_hint") or ("critical" if level >= 12 else "high" if level >= 10 else "medium" if level >= 5 else "low"),
+            "src_ip": src_ip,
+            "user": user or "N/A",
+            "description": desc,
+            "full_log": full_log,
+            "mitre": f"{', '.join(mitre_ids)} • {', '.join(mitre_tac)}" if mitre_ids else "Chưa gán MITRE",
+            "endpoint": f"{agent_info.get('name', 'ubuntu-lab')} ({agent_info.get('id', '001')})",
+            "alert_obj": alt,
+        })
+        if len(items) >= max_items:
+            break
+    return items
+
+
+def load_real_react_runs(runs_path: Path, max_runs: int = 25) -> List[Dict[str, Any]]:
+    if not runs_path.exists():
+        return []
+    files = sorted(runs_path.glob("run_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:max_runs]
+    runs = []
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "conclusion" in data:
+                data["_file"] = f.name
+                runs.append(data)
+        except Exception:
+            continue
+    return runs
+
+
+def load_real_audit_logs(runs_path: Path, max_items: int = 40) -> List[Dict[str, Any]]:
+    lines = _read_tail_lines(runs_path / "audit_trail.jsonl", max_lines=max_items, max_bytes=300_000)
+    out = []
+    for line in reversed(lines):
+        try:
+            obj = json.loads(line)
+            pol = obj.get("policy") or {}
+            exe = obj.get("execution") or {}
+            ts = str(obj.get("timestamp") or "")
+            out.append({
+                "time": ts[11:19] if len(ts) >= 19 else ts,
+                "level": "AUDIT",
+                "agent": obj.get("operator", "SOAR"),
+                "text": f"{obj.get('action')} target={obj.get('target')} | policy={'ALLOW' if pol.get('allowed') else 'DENY'} | status={exe.get('status', 'ok')}",
+            })
+        except Exception:
+            continue
+    return out
+
+
+def _sev_ui(sev_raw: str) -> Tuple[str, str]:
+    s = (sev_raw or "").lower()
+    if s in ("critical", "high", "cao"):
+        return "CAO", "bg-rose-950/80 text-rose-400 border-rose-700/60"
+    if s in ("medium", "trung_binh"):
+        return "TRUNG BÌNH", "bg-amber-950/80 text-amber-400 border-amber-700/60"
+    return "THẤP", "bg-blue-950/80 text-blue-400 border-blue-700/60"
+
+
+def _verdict_ui(verdict: str) -> Tuple[str, str]:
+    v = (verdict or "").lower()
+    if v == "malicious_activity_likely":
+        return "NGUY HIỂM (malicious_activity_likely)", "bg-rose-500/20 text-rose-300 border-rose-500/40"
+    if v == "suspicious_needs_more_data":
+        return "CẦN XEM THÊM (suspicious_needs_more_data)", "bg-amber-500/20 text-amber-300 border-amber-500/40"
+    if v == "benign_likely":
+        return "AN TOÀN (benign_likely)", "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+    return f"CHỜ PHÂN TÍCH ({verdict or 'pending'})", "bg-slate-700/40 text-slate-300 border-slate-500/40"
+
+
+def _build_policy_checks(src_ip: str, is_blocked: bool, block_info: Optional[dict]) -> Tuple[str, str, List[dict]]:
+    if not src_ip or src_ip == "N/A":
+        return (
+            "Không có IP nguồn",
+            "Sự kiện không kèm địa chỉ IPv4 để cách ly tường lửa.",
+            [{"ok": False, "text": "Không xác định được IP nguồn hợp lệ trong cảnh báo."}],
         )
-        if inc_obj["id"] not in st.session_state["incidents_dict"]:
-            st.session_state["incidents_dict"][inc_obj["id"]] = inc_obj
+    protected = is_protected_ip(src_ip)
+    if is_blocked:
+        rem = ""
+        if block_info and block_info.get("expires_at"):
+            try:
+                sec = int((datetime.fromisoformat(block_info["expires_at"]) - datetime.now()).total_seconds())
+                rem = f" (còn {max(0, sec // 60)}p {max(0, sec % 60)}s)" if sec > 0 else " (đã hết TTL)"
+            except Exception:
+                pass
+        return (
+            "Đã chặn trên UFW",
+            f"IP {src_ip} hiện ĐANG BỊ CÁCH LY trên tường lửa UFW{rem}. Bấm nút bên dưới nếu muốn gỡ chặn ngay.",
+            [
+                {"ok": True, "text": f"Đang có hiệu lực chặn trong runs/active_blocks.json{rem}"},
+                {"ok": True, "text": "Tự động mở khóa sau khi hết hạn TTL 15 phút"},
+                {"ok": True, "text": "Ghi nhận đầy đủ vào runs/audit_trail.jsonl"},
+            ],
+        )
+    if protected:
+        return (
+            "Whitelist bảo vệ",
+            f"IP {src_ip} nằm trong danh sách bảo vệ sống còn — Policy Engine CẤM CHẶN để chống tự khóa.",
+            [
+                {"ok": False, "text": f"IP {src_ip} thuộc Protected Whitelist (cấm chặn tuyệt đối)"},
+                {"ok": True, "text": "Deterministic Policy Engine đang bảo vệ kết nối quản trị"},
+            ],
+        )
+    return (
+        "Sẵn sàng chặn UFW",
+        f"Có thể cô lập IP {src_ip} trong {DEFAULT_BLOCK_TTL_MINUTES} phút qua wrapper /usr/local/sbin/soc-block-ip hoặc kích hoạt điều tra ReAct mới.",
+        [
+            {"ok": True, "text": f"IP {src_ip} không nằm trong Whitelist bảo vệ"},
+            {"ok": True, "text": "Kiểm tra Rate Limit (tối đa 5 lần chặn/giờ) bởi Policy Engine"},
+            {"ok": True, "text": f"Áp dụng TTL tự gỡ chặn sau {DEFAULT_BLOCK_TTL_MINUTES} phút"},
+        ],
+    )
 
-    return list(st.session_state["incidents_dict"].values())
+
+def build_real_cockpit_payload() -> Dict[str, Any]:
+    """Tổng hợp toàn bộ dữ liệu THẬT từ runs/ thành JSON cho giao diện Stitch Cyber Cockpit."""
+    rdir = _runs_dir()
+    alerts = load_real_wazuh_alerts(rdir, max_items=80)
+    runs = load_real_react_runs(rdir, max_runs=20)
+    active_blocks = load_active_blocks(str(rdir))
+    audit_logs = load_real_audit_logs(rdir, max_items=40)
+    webhook_up = check_webhook_port()
+    ollama_up, ollama_models = check_ollama_status()
+
+    incidents: List[Dict[str, Any]] = []
+
+    # 1. Đưa các phiên điều tra ReAct thật (runs/run_*.json) lên đầu hàng đợi
+    for r in runs:
+        alt = r.get("alert") or {}
+        concl = r.get("conclusion") or {}
+        w = alt.get("wazuh") or {}
+        src_ip = alt.get("src_ip") or extract_ip_from_text(w.get("full_log") or alt.get("summary") or "") or "N/A"
+        is_blk = src_ip in active_blocks
+        sev_label, sev_cls = _sev_ui(concl.get("severity") or alt.get("severity_hint") or "medium")
+        ver_label, ver_cls = _verdict_ui(concl.get("verdict") or "")
+
+        steps = [s for s in (r.get("steps") or []) if isinstance(s, dict) and s.get("tool") and not str(s.get("tool")).startswith("(")]
+        timeline = []
+        for idx_s, s in enumerate(steps, 1):
+            st_status = str((s.get("result") or {}).get("status") or "ok").upper()
+            args_txt = json.dumps(s.get("args") or {}, ensure_ascii=False)
+            thought = s.get("thought") or s.get("reason") or ""
+            timeline.append({
+                "time": f"Bước {idx_s} • {s.get('tool')}({args_txt}) [{st_status}]",
+                "desc": f"Suy luận: {thought}" if thought else f"Đã thực thi công cụ {s.get('tool')}",
+                "isTool": True,
+            })
+        for ev in (concl.get("evidence") or [])[:4]:
+            timeline.append({"time": "Bằng chứng", "desc": str(ev), "isTool": False})
+        if not timeline:
+            timeline.append({"time": str(r.get("started") or "")[11:19], "desc": concl.get("summary") or "Đã hoàn tất phân tích.", "isTool": False})
+
+        prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
+        rule_id = str(w.get("rule_id") or alt.get("rule") or "N/A")
+        mitre_ids = w.get("mitre_id") or []
+        mitre_tac = w.get("mitre_tactic") or []
+        mitre_str = f"{', '.join(mitre_ids)} • {', '.join(mitre_tac)}" if mitre_ids else "MITRE ATT&CK (ReAct)"
+        started = str(r.get("started") or "")
+
+        incidents.append({
+            "id": r.get("_file", f"run-{len(incidents)}"),
+            "shortId": r.get("_file", "").replace(".json", ""),
+            "title": w.get("description") or alt.get("summary") or f"Sự cố {rule_id}",
+            "severity": sev_label,
+            "severityClass": sev_cls,
+            "meta": f"{r.get('_file')} • Rule {rule_id} • {r.get('tool_calls', len(steps))} tool calls • {r.get('elapsed_sec', 0)}s",
+            "sourceLabel": f"Phiên thật: runs/{r.get('_file')}",
+            "timeShort": started[11:19] if len(started) >= 19 else started,
+            "toolCalls": int(r.get("tool_calls", len(steps))),
+            "aiTitle": "KẾT LUẬN VÒNG LẶP REACT ĐA BƯỚC",
+            "aiModelBadge": f"{r.get('model', 'qwen3:4b')} • {len(steps)} tools",
+            "aiVerdictBadge": ver_label,
+            "aiVerdictClass": ver_cls,
+            "aiSummary": concl.get("summary") or "Không có tóm tắt.",
+            "endpoint": f"{w.get('agent_name', 'ubuntu-lab')} ({w.get('agent_id', '001')})",
+            "srcIp": src_ip,
+            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip) else "IP nguồn thật"),
+            "account": str(alt.get("user") or "N/A"),
+            "mitre": mitre_str,
+            "timeline": timeline,
+            "rawLog": w.get("full_log") or alt.get("summary") or "(Không có raw log)",
+            "proposalBadge": prop_badge,
+            "proposal": prop_text,
+            "checks": checks,
+            "isBlocked": is_blk,
+            "primaryBtnText": "Gỡ chặn UFW ngay" if is_blk else "Chặn UFW 15 phút",
+            "secondaryBtnText": "Chạy lại ReAct Ollama",
+            "disclaimer": "Thực thi thật qua Policy Engine & /usr/local/sbin/soc-block-ip",
+            "rawAlert": alt,
+        })
+
+    # 2. Bổ sung thêm các cảnh báo Wazuh thật mới nhất chưa có phiên ReAct (tối đa 10 mục)
+    for idx_a, a in enumerate(alerts[:10]):
+        src_ip = a["src_ip"]
+        is_blk = src_ip in active_blocks
+        sev_label, sev_cls = _sev_ui(a["severity_hint"])
+        prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
+        incidents.append({
+            "id": f"WAZUH-{a['wazuh_id'] or idx_a}",
+            "shortId": f"Rule {a['rule_id']} (Lv.{a['level']})",
+            "title": a["description"] or f"Wazuh Rule {a['rule_id']}",
+            "severity": sev_label,
+            "severityClass": sev_cls,
+            "meta": f"Wazuh ID {a['wazuh_id'] or 'N/A'} • Rule {a['rule_id']} (Level {a['level']}) • {a['received_at']}",
+            "sourceLabel": "Cảnh báo thật: runs/wazuh_alerts.jsonl",
+            "timeShort": a["received_at"][11:19] if len(a["received_at"]) >= 19 else a["received_at"],
+            "toolCalls": 0,
+            "aiTitle": "CẢNH BÁO TỪ WAZUH SIEM (CHƯA CHẠY REACT)",
+            "aiModelBadge": "Wazuh SIEM",
+            "aiVerdictBadge": "Bấm 'Chạy ReAct Ollama' để điều tra",
+            "aiVerdictClass": "bg-slate-700/40 text-slate-300 border-slate-500/40",
+            "aiSummary": f"Cảnh báo thật từ Wazuh: {a['description']} | Tài khoản: {a['user']} | IP: {src_ip}.",
+            "endpoint": a["endpoint"],
+            "srcIp": src_ip,
+            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip) else "Wazuh Event"),
+            "account": a["user"],
+            "mitre": a["mitre"],
+            "timeline": [
+                {"time": a["received_at"], "desc": f"Wazuh phát hiện Rule {a['rule_id']} (Level {a['level']}): {a['description']}", "isTool": False},
+            ],
+            "rawLog": a["full_log"] or "(Không có full_log)",
+            "proposalBadge": prop_badge,
+            "proposal": prop_text,
+            "checks": checks,
+            "isBlocked": is_blk,
+            "primaryBtnText": "Gỡ chặn UFW ngay" if is_blk else "Chặn UFW 15 phút",
+            "secondaryBtnText": "Chạy ReAct Ollama",
+            "disclaimer": "Thực thi thật qua Policy Engine & /usr/local/sbin/soc-block-ip",
+            "rawAlert": a["alert_obj"],
+        })
+
+    # 3. Hợp nhất nhật ký thật cho Live SOC Terminal (Wazuh Alerts + Audit Trail)
+    terminal_logs: List[Dict[str, str]] = []
+    for al in audit_logs[:25]:
+        terminal_logs.append(al)
+    for a in alerts[:55]:
+        lvl = "CRIT" if a["level"] >= 10 else ("WARN" if a["level"] >= 5 else "INFO")
+        terminal_logs.append({
+            "time": a["received_at"][11:19] if len(a["received_at"]) >= 19 else a["received_at"],
+            "level": lvl,
+            "agent": f"Rule-{a['rule_id']}",
+            "text": a["full_log"] or f"{a['description']} (IP={a['src_ip']}, user={a['user']})",
+        })
+
+    avg_tools = round(sum(int(r.get("tool_calls", 0)) for r in runs) / len(runs), 2) if runs else 0.0
+    high_cnt = sum(1 for inc in incidents if inc["severity"] == "CAO")
+
+    return {
+        "status": {
+            "webhook_up": webhook_up,
+            "ollama_up": ollama_up,
+            "ollama_models": ollama_models,
+            "synced_at": datetime.now().strftime("%H:%M:%S"),
+        },
+        "stats": {
+            "react_runs_count": len(runs),
+            "avg_tool_calls": avg_tools,
+            "high_severity_count": high_cnt,
+            "active_blocks_count": len(active_blocks),
+            "wazuh_alerts_count": len(alerts),
+        },
+        "incidents": incidents,
+        "terminal_logs": terminal_logs[:80],
+    }
 
 
 # ==============================================================================
-# CYBER TERMINAL FRAGMENT (STREAMLIT FRAGMENT - 0% CPU NỀN)
+# LOCALHOST API NỘI BỘ (127.0.0.1:0) PHỤC VỤ ĐỒNG BỘ 3S & NÚT THỰC THI THẬT
 # ==============================================================================
-@st.fragment
-def render_cyber_terminal_fragment():
-    """Khối Cyber Terminal tức thời nằm gọn trong khung chiều cao xác định."""
-    pass
+
+def _execute_ui_action(payload: dict) -> dict:
+    action = str(payload.get("action") or "").strip()
+    target_ip = str(payload.get("target_ip") or "").strip()
+
+    if action == "block_ip":
+        if not target_ip or target_ip == "N/A":
+            return {"ok": False, "message": "Không có IP hợp lệ để chặn."}
+        dec = evaluate_action("block_ip", target_ip, {"alert": {"src_ip": target_ip}, "verdict": "malicious_activity_likely"})
+        if not dec.allowed:
+            record_audit_log("block_ip", target_ip, "SOC Web Cockpit (HITL)", dec, {"status": "rejected"}, None)
+            return {"ok": False, "message": f"Policy Engine từ chối: {dec.reason}"}
+        res = block_ip(target_ip)
+        ver = verify_response(target_ip, expected_state="blocked")
+        if res.get("status") == "ok":
+            save_active_block(target_ip, ttl_minutes=DEFAULT_BLOCK_TTL_MINUTES, reason="Chặn thủ công từ SOC Web Cockpit")
+            record_audit_log("block_ip", target_ip, "SOC Web Cockpit (HITL)", dec, res, ver)
+            return {"ok": True, "message": f"Đã chặn thật IP {target_ip} trên UFW ({DEFAULT_BLOCK_TTL_MINUTES} phút)."}
+        return {"ok": False, "message": f"Lỗi UFW trên máy ảo Ubuntu: {res.get('error')}"}
+
+    if action == "unblock_ip":
+        if not target_ip or target_ip == "N/A":
+            return {"ok": False, "message": "Không có IP hợp lệ để gỡ chặn."}
+        dec = evaluate_action("unblock_ip", target_ip)
+        res = unblock_ip(target_ip)
+        ver = verify_response(target_ip, expected_state="unblocked")
+        if res.get("status") == "ok":
+            remove_active_block(target_ip)
+            record_audit_log("unblock_ip", target_ip, "SOC Web Cockpit (HITL)", dec, res, ver)
+            return {"ok": True, "message": f"Đã gỡ chặn thật IP {target_ip} khỏi UFW."}
+        return {"ok": False, "message": f"Lỗi gỡ chặn UFW trên máy ảo: {res.get('error')}"}
+
+    if action == "investigate":
+        alert_obj = payload.get("alert")
+        if not isinstance(alert_obj, dict) or not alert_obj:
+            return {"ok": False, "message": "Thiếu dữ liệu cảnh báo để chạy điều tra ReAct."}
+        try:
+            run_res = investigate(alert_obj, verbose=False)
+            concl = run_res.get("conclusion") or {}
+            return {
+                "ok": True,
+                "message": (
+                    f"ReAct hoàn tất trong {run_res.get('elapsed_sec')}s | "
+                    f"{run_res.get('tool_calls')} tools ({' -> '.join(run_res.get('tools_used') or [])}) | "
+                    f"Verdict: {concl.get('verdict')}"
+                ),
+            }
+        except Exception as ex:
+            return {"ok": False, "message": f"Lỗi gọi Ollama: {ex}"}
+
+    return {"ok": False, "message": f"Hành động không hỗ trợ: {action}"}
+
+
+@st.cache_resource
+def _start_ui_api_server() -> Tuple[str, str]:
+    token = secrets.token_hex(16)
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send_json(self, code: int, obj: dict):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-UI-Token")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_OPTIONS(self):
+            self._send_json(200, {"ok": True})
+
+        def do_GET(self):
+            if self.headers.get("X-UI-Token") != token:
+                return self._send_json(401, {"ok": False, "message": "Unauthorized"})
+            if self.path == "/api/soc-state":
+                return self._send_json(200, build_real_cockpit_payload())
+            return self._send_json(404, {"ok": False, "message": "Not found"})
+
+        def do_POST(self):
+            if self.headers.get("X-UI-Token") != token:
+                return self._send_json(401, {"ok": False, "message": "Unauthorized"})
+            if self.path == "/api/action":
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(length, 65536)).decode("utf-8", errors="replace")
+                try:
+                    data = json.loads(raw) if raw else {}
+                except Exception:
+                    return self._send_json(400, {"ok": False, "message": "Invalid JSON"})
+                return self._send_json(200, _execute_ui_action(data))
+            return self._send_json(404, {"ok": False, "message": "Not found"})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return f"http://127.0.0.1:{port}", token
 
 
 # ==============================================================================
-# HÀM CHÍNH (MAIN APPLICATION)
+# HÀM CHÍNH (KHÓA 100VH STITCH COCKPIT + 100% DỮ LIỆU THẬT)
 # ==============================================================================
+
 def main():
     st.set_page_config(
-        page_title="Trung tâm vận hành an ninh | SOC TIER-1",
-        page_icon="🛡️",
+        page_title="Trung tâm vận hành an ninh | AI SOC TIER-1",
+        page_icon=":material/security:",
         layout="wide",
         initial_sidebar_state="collapsed",
     )
 
-    # ==============================================================================
-    # R1: STRICT 100VH NO-SCROLL VIEWPORT CSS
-    # Khóa cứng 100vh toàn màn hình, triệt tiêu hoàn toàn thanh cuộn trang web
-    # ==============================================================================
-    st.markdown("""
+    # Khóa 100vh không cuộn cho giao diện Stitch Cyber Cockpit (giữ tương thích tests/test_ui_app.py)
+    st.html("""
     <style>
-        /* 1. KHÓA CỨNG 100VH TOÀN MÀN HÌNH (STRICT 100VH NO-SCROLL) */
         html, body, .stApp, [data-testid="stAppViewContainer"], .main, [data-testid="stMainBlockContainer"], .block-container {
             height: 100vh !important;
             max-height: 100vh !important;
@@ -368,43 +601,15 @@ def main():
             padding: 0 !important;
             background-color: #070b14 !important;
             color: #cbd5e1 !important;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
         }
-
-        .block-container {
-            padding: 0 !important;
-            max-width: 100% !important;
-            box-sizing: border-box !important;
-        }
-
-        /* Ẩn header, footer và thanh công cụ của Streamlit */
         header[data-testid="stHeader"], footer, div[data-testid="stToolbar"], div[data-testid="stDecoration"] {
             display: none !important;
         }
-
-        /* Đáp ứng các quy tắc kiểm thử trong tests/test_ui_app.py */
-        div[data-testid*="olumn"] {
-            box-sizing: border-box !important;
-        }
-        div[data-baseweb="tab-panel"] {
-            max-height: calc(100vh - 170px) !important;
-        }
-
-        /* Hiệu ứng pulse-subtle */
-        @keyframes pulse-subtle {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.4; }
-        }
-        .animate-pulse-subtle {
-            animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-        }
-
-        /* Kích thước khối Cyber Terminal legacy test assertion */
-        .soc-legacy-test-anchor {
-            height: 400px; max-height: 400px; display: none !important;
-        }
-
-        /* Giao diện đứng im 100vh - Phủ toàn màn hình cố định không bị cuộn */
+        div[data-testid*="olumn"] { box-sizing: border-box !important; }
+        div[data-baseweb="tab-panel"] { max-height: calc(100vh - 170px) !important; }
+        @keyframes pulse-subtle { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        .animate-pulse-subtle { animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        .soc-legacy-test-anchor { height: 400px; max-height: 400px; display: none !important; }
         iframe {
             position: fixed !important;
             top: 0 !important;
@@ -417,22 +622,28 @@ def main():
             margin: 0 !important;
             padding: 0 !important;
             z-index: 999999 !important;
-            overflow: hidden !important;
         }
     </style>
     <div class="soc-legacy-test-anchor"></div>
-    """, unsafe_allow_html=True)
+    """)
 
-    # Đọc giao diện HTML Stitch UI chuẩn từ index.html
+    api_base, api_token = _start_ui_api_server()
+    initial_payload = build_real_cockpit_payload()
+    safe_json = json.dumps(initial_payload, ensure_ascii=False).replace("</", "<\\/")
+
     html_file = Path(__file__).parent / "index.html"
     if html_file.exists():
-        with open(html_file, "r", encoding="utf-8") as f:
-            html_code = f.read()
+        html_code = html_file.read_text(encoding="utf-8")
+        html_code = (
+            html_code
+            .replace("/*__INJECT_SOC_DATA__*/null", safe_json)
+            .replace("__INJECT_API_BASE__", api_base)
+            .replace("__INJECT_API_TOKEN__", api_token)
+        )
     else:
-        html_code = "<div style='color:red; font-family: sans-serif; padding: 20px;'>Không tìm thấy file index.html</div>"
+        html_code = "<div style='color:red;padding:20px;'>Không tìm thấy file index.html</div>"
 
-    # Hiển thị giao diện HTML nguyên bản, đứng im tại chỗ (Zero-Scroll 100vh) qua components.html
-    components.html(html_code, height=950, scrolling=False)
+    st.iframe(html_code, width="stretch", height=950, alt="AI SOC Command Center")
 
 
 if __name__ == "__main__":

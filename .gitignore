@@ -11,7 +11,9 @@ ENV/
 *.pem
 *.key
 id_rsa*
+id_ed25519*
 soc_agent_key*
+certs/
 *.p12
 *.pfx
 .streamlit/secrets.toml
@@ -24,11 +26,12 @@ runs/*.log
 runs/*.txt
 runs/alerts/
 runs/*.html
+runs/*.db
+runs/*.db-*
 !runs/.gitkeep
 
-# Dữ liệu nội bộ Agent, Tests, Scratch & Tài liệu ảnh cục bộ (KHÔNG COMMIT LÊN GITHUB)
+# Dữ liệu nội bộ Agent, Scratch & Tài liệu ảnh cục bộ (KHÔNG COMMIT LÊN GITHUB)
 .agents/
-tests/
 scratch/
 .chrome_temp_check/
 *.png

@@ -1,5 +1,15 @@
-| Hệ thống | Thời gian ngăn chặn | Tỷ lệ chặn nhầm Admin (FP) | Tỷ lệ chặn tấn công | Xử lý tấn công nhiều bước | Vị trí chạy LLM |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Wazuh Mặc Định (Active Response)** | 18.06ms (logic) | 40.0% (2/5) | 62.5% (5/8) | 0.0% (0/4) | Không có AI |
-| **AI Agent Cũ (Tuần 5 - Sync LLM)** | 15.42s | 40.0% (2/5) | 62.5% (5/8) | 0.0% (0/4) | Chạy đồng bộ trước khi chặn (~15s) |
-| **AI Agent Mới (Tuần 6 - Hybrid Async)** | 7.85ms (logic) | 0.0% (0/5) | 100.0% (8/8) | 100.0% (4/4) | Chạy bất đồng bộ Tầng 2 (Không làm trễ) |
+<!-- Sinh tự động bởi scripts/compare_wazuh_vs_agent.py lúc 2026-12-04T17:17:40 | live_llm=False -->
+| Phương pháp | Xử lý đúng | Recall tấn công | Hành động sai (FP / FN) |
+| :--- | :---: | :---: | :---: |
+| **Playbook cố định (Wazuh Active Response)** | 50.0% (10/20) | 45.5% (5/11) | 10 (4 / 6) |
+| **AI SOC Agent (Hybrid + ReAct đa bước)** | 90.0% (18/20) | 90.9% (10/11) | 2 (1 / 1) |
+
+- Thời gian quyết định Tầng 1 (logic, chưa gồm SSH/UFW): TB **8.09 ms**
+
+### Kịch bản Agent xử lý sai (2/20)
+1. **`E1_DISTRIBUTED_BOTNET_SPRAY` — False Negative (bỏ lọt)**: Thách thức 1: Botnet rải mật khẩu phân tán từ 3 IP (mỗi IP chỉ thử 2 lần vào 1 user)
+   - Nguyên nhân: Bỏ lọt (False Negative): Bộ tương quan KillChainCorrelator theo dõi bộ đếm thất bại độc lập theo từng src_ip trong cửa sổ 300s. Khi botnet chia nhỏ 6 lần thử sang 3 IP khác nhau (mỗi IP chỉ 2 lần Rule 5760 Level 5), không IP nào chạm ngưỡng cảnh báo Level >= 7 nên tất cả chỉ lưu vào Telemetry Buffer mà chưa kích hoạt phân tích liên-IP (Cross-IP Spray Aggregation).
+   - Hướng khắc phục: Bổ sung bộ đếm toàn cục theo target_user / subnet /24 trong cửa sổ trượt để phát hiện Password Spraying phân tán.
+2. **`E3_ADMIN_EXTREME_TYPO_12X` — False Positive (chặn nhầm)**: Thách thức 3: Admin 'admin_duytien' kẹt phím CapsLock gõ sai liên tiếp 12 lần (> ngưỡng fail-safe 10)
+   - Nguyên nhân: Chặn nhầm (False Positive): Cơ chế Anti-Lockout đặt ngưỡng an toàn tối đa (fail-safe cap) là 10 lần sai trong cửa sổ 5 phút để phòng ngừa tấn công chậm mạo danh tài khoản Admin. Khi Admin thực sự kẹt phím gõ sai tới 12 lần, hệ thống ưu tiên nguyên tắc an toàn phòng thủ và kích hoạt chặn tạm thời 15 phút.
+   - Hướng khắc phục: Tích hợp xác thực MFA/OTP hoặc danh sách dải IP VPN quản trị nội bộ để nới ngưỡng an toàn riêng cho phiên quản trị tin cậy.

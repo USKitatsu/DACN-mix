@@ -50,8 +50,9 @@ def search_auth_logs(src_ip=None, user=None, lines=500):
             return _err(tool, "tên user không hợp lệ")
         lines = max(10, min(int(lines), 2000))
 
-        w_file = os.path.join("runs", "wazuh_alerts.jsonl")
+        w_file = os.path.join(os.getenv("SOC_RUNS_DIR", "runs"), "wazuh_alerts.jsonl")
         events = []
+        seen_ids = set()
         if os.path.exists(w_file):
             with open(w_file, "r", encoding="utf-8") as f:
                 for line in f:
@@ -62,6 +63,12 @@ def search_auth_logs(src_ip=None, user=None, lines=500):
                         item = json.loads(line_s)
                         alt = item.get("alert", {})
                         raw = item.get("raw_wazuh", {})
+                        # Bỏ bản ghi trùng (cùng Wazuh alert id) để không thổi phồng số lượng sự kiện
+                        raw_id = raw.get("id")
+                        if raw_id:
+                            if raw_id in seen_ids:
+                                continue
+                            seen_ids.add(raw_id)
                         fl = raw.get("full_log", "") or alt.get("summary", "")
 
                         evt_ip = alt.get("src_ip") or raw.get("data", {}).get("srcip")
@@ -135,10 +142,38 @@ def inspect_user_changes():
         parts = sudo_line.strip().split(":")
         sudo_members = [m for m in parts[3].split(",") if m] if len(parts) >= 4 else []
 
-        log_out, _ = run_fixed_command(
-            'grep -E "useradd|usermod|groupadd|gpasswd|userdel" /var/log/auth.log | tail -n 20'
-        )
-        changes = [l[:300] for l in log_out.splitlines()][-20:]
+        # Tuân thủ Zero-Trust: lịch sử thay đổi user lấy từ kho Wazuh SIEM tập trung (Rule 5902 / Account events),
+        # KHÔNG SSH đọc trực tiếp /var/log/auth.log trên endpoint.
+        changes = []
+        w_file = os.path.join(os.getenv("SOC_RUNS_DIR", "runs"), "wazuh_alerts.jsonl")
+        seen_ids = set()
+        account_keywords = ("useradd", "usermod", "groupadd", "gpasswd", "userdel")
+        if os.path.exists(w_file):
+            with open(w_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line_s = line.strip()
+                    if not line_s:
+                        continue
+                    try:
+                        item = json.loads(line_s)
+                        alt = item.get("alert", {})
+                        raw = item.get("raw_wazuh", {})
+                        raw_id = raw.get("id")
+                        if raw_id:
+                            if raw_id in seen_ids:
+                                continue
+                            seen_ids.add(raw_id)
+                        fl = raw.get("full_log", "") or alt.get("summary", "")
+                        if "agent_soc" in fl:
+                            continue
+                        rule_info = alt.get("wazuh", {}) or raw.get("rule", {})
+                        r_id = str(rule_info.get("rule_id") or raw.get("rule", {}).get("id", ""))
+                        fl_low = fl.lower()
+                        if r_id == "5902" or any(kw in fl_low for kw in account_keywords):
+                            changes.append(fl[:300])
+                    except Exception:
+                        continue
+        changes = changes[-20:]
 
         baseline_check = {"status": "no_baseline_file"}
         b_path = "config/baseline.json" if os.path.exists("config/baseline.json") else "baseline.json"
@@ -156,6 +191,7 @@ def inspect_user_changes():
             "regular_users": users,
             "sudo_group_members": sudo_members,
             "baseline_check": baseline_check,
+            "account_change_source": "Wazuh SIEM Centralized Store (Rule 5902 / Account Events)",
             "recent_account_change_log_lines": changes,
         })
     except Exception as ex:
@@ -179,20 +215,27 @@ def check_ssh_config():
     tool = "check_ssh_config"
     try:
         out, err = run_fixed_command(
-            "cat /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config 2>/dev/null"
+            "head -n 1000 /etc/ssh/sshd_config.d/*.conf /etc/ssh/sshd_config 2>/dev/null"
         )
         if not out.strip():
             return _err(tool, err or "không đọc được cấu hình SSH")
 
         found = {}
+        in_match_block = False
         for raw in out.splitlines():
             line = raw.strip()
+            if line.startswith("==>") and line.endswith("<=="):
+                in_match_block = False
+                continue
             if not line or line.startswith("#"):
                 continue
             parts = line.split(None, 1)
             key = parts[0].lower()
             if key == "match":
-                break
+                in_match_block = True
+                continue
+            if in_match_block:
+                continue
             if key in SSH_KEYS and key not in found and len(parts) == 2:
                 found[key] = parts[1].strip()
 
@@ -502,9 +545,10 @@ def verify_response(ip: str, expected_state="blocked"):
         return _err(tool, ex)
 
 
-def terminate_user_sessions(username: str):
+def terminate_user_sessions(username: str, src_ip: str = None):
     """
     Chấm dứt phiên SSH đang hoạt động của tài khoản bị xâm nhập (Multi-Step Kill-Chain Containment).
+    Khi có `src_ip`, chỉ ngắt đúng phiên SSH đến từ IP tấn công (tránh đá nhầm phiên Admin thật).
     Sử dụng wrapper script an toàn /usr/local/sbin/soc-kill-session (không chạm vào root/agent_soc).
     """
     tool = "terminate_user_sessions"
@@ -513,21 +557,35 @@ def terminate_user_sessions(username: str):
         if not USER_RE.match(clean_user) or clean_user in {"root", "agent_soc", "wazuh", "sshd"}:
             return _err(tool, f"Từ chối ngắt phiên tài khoản được bảo vệ hoặc không hợp lệ: '{username}'")
 
-        cmd_wrapper = f"sudo -n /usr/local/sbin/soc-kill-session {clean_user}"
+        clean_ip = None
+        if src_ip:
+            clean_ip = str(ipaddress.ip_address(str(src_ip).strip()))
+            cmd_wrapper = f"sudo -n /usr/local/sbin/soc-kill-session {clean_user} {clean_ip}"
+        else:
+            cmd_wrapper = f"sudo -n /usr/local/sbin/soc-kill-session {clean_user}"
+
         out, err = run_fixed_command(cmd_wrapper)
 
         if "command not found" in err or "No such file" in err or "not found" in out:
+            if clean_ip:
+                return _err(tool, "Thiếu wrapper /usr/local/sbin/soc-kill-session (không chạy pkill diện rộng khi cần cách ly theo IP)")
             cmd_fallback = f"sudo -n /usr/bin/pkill -KILL -u {clean_user} sshd"
             out, err = run_fixed_command(cmd_fallback)
 
         if "a password is required" in err or "password is required" in out:
             return _err(tool, "Chưa cấp quyền NOPASSWD sudo cho /usr/local/sbin/soc-kill-session")
 
+        if "SECURITY ERROR" in out or "SECURITY ERROR" in err or "ERROR:" in err:
+            return _err(tool, (out or err).strip())
+
         return _ok(tool, {
             "terminated_user": clean_user,
+            "target_ip": clean_ip,
             "command": cmd_wrapper,
             "output": (out or err).strip() or "Session termination dispatched",
         })
+    except ValueError:
+        return _err(tool, f"Địa chỉ IP '{src_ip}' không hợp lệ")
     except Exception as ex:
         return _err(tool, ex)
 
