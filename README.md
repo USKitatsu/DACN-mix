@@ -168,7 +168,6 @@ soc-agent/
 │   ├── setup_windows_firewall.ps1 # Mở cổng tường lửa Windows 5000 cho Webhook
 │   ├── benchmark_wazuh.py         # Đánh giá định lượng hiệu năng và độ chính xác (40 kịch bản)
 │   ├── compare_wazuh_vs_agent.py  # So sánh Playbook cố định (Wazuh) vs AI SOC Agent trên 20 kịch bản
-│   ├── demo_attack_investigation.py # Kịch bản demo toàn trình (live-vm / replay)
 │   └── security_audit.py          # Quét kiểm tra an toàn mã nguồn, chống rò rỉ Secret / Token
 ├── docs/DEMO_VIDEO_GUIDE.md     # Hướng dẫn quay video demo
 ├── app.py                       # Backend & API điều phối AI SOC Command Center (Streamlit UI)
@@ -337,9 +336,8 @@ Mở cửa sổ PowerShell khác và chạy:
 # Thêm Tầng 2 ReAct chạy thật trên Ollama cho toàn bộ 20 kịch bản (lâu, ~30–60 phút)
 .venv\Scripts\python.exe cli.py benchmark-compare --live-llm
 
-# Demo toàn trình (trên 3 máy ảo thật hỗ trợ HTTPS TLS / hoặc replay không cần máy ảo)
-.venv\Scripts\python.exe cli.py demo --mode live-vm --tls
-.venv\Scripts\python.exe cli.py demo --mode replay
+# Khởi chạy hệ thống thực tế trên 3 máy ảo (xóa state cũ + bật HTTPS TLS)
+.venv\Scripts\python.exe cli.py listen --reset-state --tls
 ```
 
 ---

@@ -10,12 +10,15 @@
 
 ---
 
-## 1. Nên quay bằng chế độ nào?
+## 1. Lệnh vận hành thực tế trên 3 máy ảo (100% Live Lab)
 
-| Chế độ | Lệnh | Mức độ thật | Dùng khi |
-| :--- | :--- | :--- | :--- |
-| **`live-vm` (khuyến nghị)** | `.\.venv\Scripts\python.exe cli.py demo --mode live-vm --tls` *(hoặc bỏ `--tls` nếu chưa chép cert)* | Tấn công, Wazuh, HTTPS TLS, UFW, ngắt phiên theo IP, LLM và công cụ điều tra **đều thật** | Video chính nộp cho thầy |
-| `replay` (dự phòng) | `.\.venv\Scripts\python.exe cli.py demo --mode replay` | Chỉ LLM chạy thật; **dữ liệu công cụ là mô phỏng**, UFW không thực thi | Khi không bật được máy ảo — **phải ghi rõ trong video là chế độ replay** |
+Hệ thống chạy duy nhất trên **môi trường Lab 3 máy ảo thật** (không dùng chế độ mô phỏng): toàn bộ tấn công, Wazuh SIEM, HTTPS TLS, tường lửa UFW, ngắt phiên theo IP, Local Ollama `qwen3:4b` và các công cụ điều tra đều thực thi trực tiếp bằng lệnh:
+
+```powershell
+.\.venv\Scripts\python.exe cli.py listen --reset-state --tls
+```
+
+*(Có thể bỏ `--tls` nếu bạn chưa nạp `webhook_cert.pem` lên Ubuntu.)*
 
 ---
 
@@ -31,8 +34,8 @@
    ```powershell
    .\.venv\Scripts\python.exe cli.py unblock 192.168.56.10
    ```
-4. **Khởi động mới listener trước mỗi lần quay:** `cli.py demo --mode live-vm` đã tự bật `reset_state=True` để làm sạch `runs/correlator_state.db` và bộ nhớ tương quan từ lần test trước *(nếu dùng `cli.py listen` thì chạy kèm `--reset-state`)*.
-5. Chia màn hình 50/50: **trái** chuẩn bị sẵn tab PowerShell Windows (Admin) + terminal Kali, **phải** là PowerShell chạy `.\.venv\Scripts\python.exe cli.py demo --mode live-vm --tls` *(hoặc bỏ `--tls` nếu dùng HTTP)*.
+4. **Khởi động mới listener trước mỗi lần quay:** cờ `--reset-state` sẽ xóa sạch `runs/correlator_state.db` và bộ nhớ tương quan từ lần test trước.
+5. Chia màn hình 50/50: **trái** chuẩn bị sẵn tab PowerShell Windows (Admin) + terminal Kali, **phải** là PowerShell chạy `.\.venv\Scripts\python.exe cli.py listen --reset-state --tls` *(hoặc bỏ `--tls` nếu dùng HTTP)*.
 6. Phóng to chữ (`Ctrl +`) để đọc rõ `💭 Suy luận` và tên công cụ.
 
 ---
@@ -56,5 +59,4 @@
 - [ ] Thấy Agent gọi **ít nhất 2 công cụ khác nhau** trước khi kết luận, và kết luận **không** phải `insufficient_data`.
 - [ ] Thấy Kali bị ngắt phiên / bị chặn.
 - [ ] Không nói "dưới 0.5 giây" trong video: logic quyết định chỉ khoảng 8–9 ms, nhưng cả chuỗi Wazuh ➔ UFW thực tế mất vài giây.
-- [ ] Nếu dùng chế độ `replay`, có ghi chú rõ trên video.
 - [ ] Tải lên Google Drive / YouTube (Unlisted) và dán link vào Mục 5 của `BAO_CAO_TUAN_7_8.md`.

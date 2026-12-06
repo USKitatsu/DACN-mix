@@ -931,3 +931,4 @@ Hiện tại, AI SOC Agent đang vận hành ổn định trên mô hình **Olla
   - Sửa `setup_wazuh_integration.sh` dùng `python3` cập nhật đúng **1 khối `<integration>` duy nhất**, bổ sung Rule `5403` và xác thực TLS cert.
   - Mở khóa `tests/` và chặn `id_ed25519*`, `certs/` trong [`.gitignore`](file:///d:/soc-agent/.gitignore); mở rộng [`scripts/security_audit.py`](file:///d:/soc-agent/scripts/security_audit.py).
 - [x] **Kiểm thử sau nâng cấp:** **83/83 Unit/Integration tests PASS**, **11/11 Detection rules PASS**, `security_audit.py` **0 lỗi**, `benchmark-compare` **90.0% (18/20)**.
+- [x] **Loại bỏ script demo giả lập (06/12/2026):** Xóa bỏ hoàn toàn `scripts/demo_attack_investigation.py` (chế độ `replay`) và lệnh `cli.py demo`, thống nhất toàn bộ vận hành & quay video thực tế trên 3 VM bằng một luồng thật duy nhất `cli.py listen --reset-state --tls`.

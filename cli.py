@@ -549,18 +549,6 @@ def cmd_benchmark_compare(args):
         verbose=getattr(args, "verbose", False),
     )
 
-
-def cmd_demo(args):
-
-    """Chạy kịch bản Demo toàn trình: tấn công nhiều bước -> Agent tự điều tra ReAct đa bước & xử lý."""
-
-    from scripts.demo_attack_investigation import run_replay_demo, run_live_vm_demo
-
-    if getattr(args, "mode", "replay") == "live-vm":
-        run_live_vm_demo(use_tls=getattr(args, "use_tls", None))
-    else:
-        run_replay_demo(send_real_email=getattr(args, "send_email", False))
-
 def cmd_test_email(args):
 
     """Kiểm tra kết nối và gửi thử nghiệm Email cảnh báo qua Gmail SMTP."""
@@ -770,15 +758,6 @@ def main():
     p_cmp.add_argument("-v", "--verbose", action="store_true", help="Hiển thị log xử lý chi tiết")
 
     p_cmp.set_defaults(func=cmd_benchmark_compare)
-
-    # Lệnh: demo (Chạy kịch bản Demo toàn trình để trình diễn / quay video)
-    p_demo = subparsers.add_parser("demo", help="Chạy kịch bản Demo toàn trình (tấn công -> Agent điều tra ReAct đa bước & xử lý)")
-    p_demo.add_argument("--mode", choices=["replay", "live-vm"], default="replay", help="replay: chạy với Ollama thật không cần VM; live-vm: nhận alert trực tiếp từ Lab 3 VM")
-    p_demo.add_argument("--send-email", action="store_true", help="Gửi Email thật trong chế độ replay")
-    demo_tls = p_demo.add_mutually_exclusive_group()
-    demo_tls.add_argument("--tls", dest="use_tls", action="store_true", default=None, help="Bật HTTPS TLS khi chạy demo live-vm")
-    demo_tls.add_argument("--no-tls", dest="use_tls", action="store_false", help="Tắt HTTPS TLS khi chạy demo live-vm")
-    p_demo.set_defaults(func=cmd_demo)
 
     args = parser.parse_args()
 
