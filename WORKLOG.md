@@ -772,7 +772,7 @@ Hiện tại, AI SOC Agent đang vận hành ổn định trên mô hình **Olla
   - [x] Bổ sung mục **Hạn chế hiện tại & Hướng phát triển** (6 hướng thực tế gắn với ca lỗi `E1`/`E3`) vào [`BAO_CAO_TUAN_7_8.md`](file:///d:/soc-agent/BAO_CAO_TUAN_7_8.md) và [`README.md`](file:///d:/soc-agent/README.md).
   - [ ] Đưa số liệu và ảnh thực tế vào Báo cáo Đồ án tốt nghiệp.
   - [ ] Soạn thảo Slide thuyết trình bảo vệ đồ án.
-  - [ ] Quay Video Clip Demo toàn trình 3 máy (2-3 phút) theo [`docs/DEMO_VIDEO_GUIDE.md`](file:///d:/soc-agent/docs/DEMO_VIDEO_GUIDE.md).
+  - [ ] Quay Video Clip Demo toàn trình 3 máy (~3.5–4 phút) chạy thật 100% bằng `cli.py listen --reset-state --tls`.
 
 ---
 *Tài liệu này luôn được cập nhật đồng bộ với mã nguồn thực tế của dự án.*

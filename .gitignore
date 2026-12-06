@@ -30,10 +30,11 @@ runs/*.db
 runs/*.db-*
 !runs/.gitkeep
 
-# Dữ liệu nội bộ Agent, Scratch & Tài liệu ảnh cục bộ (KHÔNG COMMIT LÊN GITHUB)
+# Dữ liệu nội bộ Agent, Scratch & Tài liệu cá nhân cục bộ (KHÔNG COMMIT LÊN GITHUB)
 .agents/
 scratch/
 .chrome_temp_check/
+docs/DEMO_VIDEO_GUIDE.md
 *.png
 *.jpg
 *.jpeg

@@ -169,7 +169,7 @@ soc-agent/
 │   ├── benchmark_wazuh.py         # Đánh giá định lượng hiệu năng và độ chính xác (40 kịch bản)
 │   ├── compare_wazuh_vs_agent.py  # So sánh Playbook cố định (Wazuh) vs AI SOC Agent trên 20 kịch bản
 │   └── security_audit.py          # Quét kiểm tra an toàn mã nguồn, chống rò rỉ Secret / Token
-├── docs/DEMO_VIDEO_GUIDE.md     # Hướng dẫn quay video demo
+├── docs/images/                 # Ảnh minh chứng thực nghiệm trên Lab 3 máy ảo
 ├── app.py                       # Backend & API điều phối AI SOC Command Center (Streamlit UI)
 ├── index.html                   # Giao diện Stitch SOC Cockpit kết nối dữ liệu thực tế từ runs/
 ├── cli.py                       # Giao diện dòng lệnh hợp nhất (Unified CLI)
