@@ -10,6 +10,10 @@ Hệ thống hoạt động trên môi trường triển khai thực tế 100%: 
 
 > 🎬 **Video Demo vận hành thực tế (04:08, 1080p):** [Xem trên YouTube](https://youtu.be/ZsurCt2Bivc) hoặc tệp [video/SOC_Agent_Demo_Edited.mp4](video/SOC_Agent_Demo_Edited.mp4).
 
+
+https://github.com/user-attachments/assets/c72d8bf4-1563-4cf2-949c-62d37591506a
+
+
 ---
 
 
