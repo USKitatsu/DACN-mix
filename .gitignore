@@ -40,6 +40,14 @@ docs/DEMO_VIDEO_GUIDE.md
 *.jpeg
 screenshot*
 
+# Video quay thô & báo cáo Word cục bộ (chỉ giữ duy nhất video demo cuối)
+*.mp4
+*.mkv
+*.mov
+!video/SOC_Agent_Demo_Edited.mp4
+*.docx
+~$*.docx
+
 # Cho phép ảnh minh chứng trong báo cáo đưa lên GitHub
 !docs/images/*.png
 !docs/images/*.jpg

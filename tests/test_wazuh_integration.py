@@ -60,6 +60,9 @@ def send_test_alert(alert_type="bruteforce", src_ip="192.168.56.102", target_use
 class TestWazuhIntegration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        cls._orig_runs_dir = os.environ.get("SOC_RUNS_DIR")
+        os.environ["SOC_RUNS_DIR"] = cls._tmpdir.name
         cls.port = 5056
         cls.server = WazuhWebhookServer(
             host="127.0.0.1",
@@ -74,6 +77,11 @@ class TestWazuhIntegration(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.stop()
+        if cls._orig_runs_dir is None:
+            os.environ.pop("SOC_RUNS_DIR", None)
+        else:
+            os.environ["SOC_RUNS_DIR"] = cls._orig_runs_dir
+        cls._tmpdir.cleanup()
 
     def test_health_endpoint(self):
         url = f"http://127.0.0.1:{self.port}/api/v1/health"
@@ -150,7 +158,7 @@ class TestWazuhIntegration(unittest.TestCase):
 
         # Đợi worker thread hoàn tất
         time.sleep(0.5)
-        self.assertTrue(WAZUH_ALERTS_FILE.exists())
+        self.assertTrue((Path(self._tmpdir.name) / "wazuh_alerts.jsonl").exists())
 
     def test_alerts_endpoint_requires_auth(self):
         """GET /api/v1/alerts bắt buộc phải xác thực Token (401 nếu thiếu, 200 nếu hợp lệ)."""

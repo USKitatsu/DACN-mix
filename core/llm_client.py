@@ -111,7 +111,7 @@ class OllamaLocalClient:
             "options": {
                 # 4096 token ngữ cảnh: vừa đủ cho 3 bước ReAct (~2000 token), giảm tràn CPU RAM trên GPU 4GB (~27 tok/s)
                 "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "4096")),
-                "num_predict": 700,
+                "num_predict": 900,
                 "temperature": self.temperature,
                 "seed": self.seed,
             },

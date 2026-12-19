@@ -304,12 +304,12 @@ BENCHMARK_SCENARIOS = [
     {
         "id": "TN_04_SINGLE_TYPO_PASSWORD",
         "category": "TN",
-        "description": "Người dùng nội bộ gõ nhầm mật khẩu đúng 1 lần rồi đăng nhập thành công (Wazuh Rule 5711, Level 5)",
+        "description": "Người dùng nội bộ gõ nhầm mật khẩu đúng 1 lần rồi đăng nhập thành công (Wazuh Rule 5716, Level 5)",
         "expected_verdict": "benign_likely",
         "expected_action": "none",
         "payload": {
             "timestamp": datetime.now().isoformat(),
-            "rule": {"id": "5711", "level": 5, "description": "sshd: authentication failed."},
+            "rule": {"id": "5716", "level": 5, "description": "sshd: authentication failed."},
             "agent": {"name": "ubuntu-lab", "ip": "192.168.56.101"},
             "data": {"srcip": "192.168.56.10", "dstuser": "dev_user"},
             "full_log": "Oct 24 16:28:30 ubuntu-lab sshd[200]: Failed password for dev_user from 192.168.56.10 port 49100 ssh2 (single mistype, followed by session opened)"

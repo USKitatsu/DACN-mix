@@ -374,10 +374,10 @@ def inspect_cron_persistence():
                 suspicious.append({"source": cde["file"], "entry": cde["entry"]})
 
         return _ok(tool, {
-            "crontab_entries": crontab_entries,
-            "cron_d_entries": cron_d_entries,
-            "periodic_scripts": scripts[:30],
             "suspicious_cron_jobs": suspicious,
+            "cron_d_entries": cron_d_entries,
+            "crontab_entries": crontab_entries,
+            "periodic_scripts": scripts[:30],
         })
     except Exception as ex:
         return _err(tool, ex)

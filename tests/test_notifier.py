@@ -44,6 +44,23 @@ class TestNotifier(unittest.TestCase):
         self.assertIn("ĐÃ CÁCH LY IP THÀNH CÔNG", html)
         self.assertIn("malicious_activity_likely", html)
         self.assertIn("qwen3:4b", html)
+        self.assertIn("Ollama (Local LLM)", html)
+        self.assertIn("SMTP/STARTTLS", html)
+        self.assertNotIn("Air-Gapped", html)
+        self.assertNotIn("Zero Cloud Data Leakage", html)
+
+    def test_build_alert_html_skips_rejected_duplicate_tool_call(self):
+        run = dict(self.sample_run)
+        run["steps"] = [
+            {"step": 1, "tool": "query_wazuh_history", "thought": "B1", "result": {"status": "ok"}},
+            {"step": 2, "tool": "check_ssh_config", "thought": "B2", "result": {"status": "ok"}},
+            {"step": None, "tool": "check_ssh_config", "thought": "B2",
+             "result": {"status": "error", "error": "call rejected: this exact call was already made"}},
+        ]
+        html = build_alert_html(self.sample_alert, run, {"status": "blocked"})
+        self.assertIn("(2 lần gọi Tool)", html)
+        self.assertNotIn("Bước 3", html)
+        self.assertNotIn("[ERROR]", html)
 
     def test_build_alert_html_rejected(self):
         resp_info = {

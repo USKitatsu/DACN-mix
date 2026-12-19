@@ -1,8 +1,12 @@
 # tests/test_ui_app.py - Kiểm thử toàn diện các hàm bổ trợ UI & Cyber Terminal của app.py
 import html
+import json
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT_DIR not in sys.path:
@@ -18,6 +22,11 @@ from app import (
     map_to_severity_level,
     parse_log_entry,
     build_incident_from_alert,
+    count_real_wazuh_alerts,
+    count_real_react_runs,
+    load_real_wazuh_alerts,
+    load_real_react_runs,
+    build_real_cockpit_payload,
 )
 
 
@@ -261,6 +270,110 @@ class TestAppUI(unittest.TestCase):
             content = f.read()
         self.assertIn(".animate-pulse-subtle", content)
         self.assertIn("@keyframes pulse-subtle", content)
+
+    def test_real_kpi_counts_are_uncapped_and_live_invalidate(self):
+        """Kiểm tra wazuh_alerts_count và react_runs_count đếm tổng thật và tự cập nhật khi thêm bản ghi."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rdir = Path(tmpdir)
+            alerts_file = rdir / "wazuh_alerts.jsonl"
+
+            lines = []
+            for i in range(95):
+                lines.append(json.dumps({
+                    "received_at": "2026-12-16T16:30:00",
+                    "raw_wazuh": {"id": f"wid-{i}", "rule": {"id": "5760", "level": 5}, "data": {"srcip": "192.168.56.10", "dstuser": "root"}},
+                    "alert": {"user": "root", "src_ip": "192.168.56.10", "summary": f"alert {i}"},
+                }))
+            for i in range(10):
+                lines.append(json.dumps({
+                    "received_at": "2026-12-16T16:30:01",
+                    "raw_wazuh": {"id": f"wid-{i}", "rule": {"id": "5760", "level": 5}},
+                    "alert": {"user": "root", "src_ip": "192.168.56.10", "summary": f"dup {i}"},
+                }))
+            for i in range(5):
+                lines.append(json.dumps({
+                    "received_at": "2026-12-16T16:30:02",
+                    "raw_wazuh": {"id": f"wid-agent-{i}", "rule": {"id": "5715", "level": 3}, "data": {"dstuser": "agent_soc"}},
+                    "alert": {"user": "agent_soc", "src_ip": "192.168.56.1", "summary": "agent_soc login"},
+                }))
+            lines.append("{invalid json line")
+            alerts_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            self.assertEqual(count_real_wazuh_alerts(rdir), 95)
+            self.assertEqual(len(load_real_wazuh_alerts(rdir, max_items=80)), 80)
+
+            with open(alerts_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "received_at": "2026-12-16T16:30:03",
+                    "raw_wazuh": {"id": "wid-95", "rule": {"id": "5763", "level": 10}},
+                    "alert": {"user": "root", "src_ip": "192.168.56.10", "summary": "new alert"},
+                }) + "\n")
+            self.assertEqual(count_real_wazuh_alerts(rdir), 96)
+
+            incomplete_p = rdir / "run_incomplete.json"
+            incomplete_p.write_text(json.dumps({"started": "2026-12-16T16:00:99"}), encoding="utf-8")
+            os.utime(incomplete_p, (1_700_000_000, 1_700_000_000))
+            for i in range(25):
+                (rdir / f"run_20261216_1600{i:02d}.json").write_text(json.dumps({
+                    "started": "2026-12-16T16:00:00",
+                    "elapsed_sec": 12.0,
+                    "tool_calls": 2,
+                    "tools_used": ["query_wazuh_history", "check_ssh_config"],
+                    "steps": [],
+                    "alert": {"rule": "wazuh_rule_5763", "src_ip": "192.168.56.10", "user": "root"},
+                    "conclusion": {"verdict": "malicious_activity_likely", "severity": "high", "confidence": "high", "summary": f"Run {i}"},
+                }), encoding="utf-8")
+
+            self.assertEqual(count_real_react_runs(rdir), 25)
+            self.assertEqual(len(load_real_react_runs(rdir, max_runs=20)), 20)
+
+            (rdir / "run_20261216_160025.json").write_text(json.dumps({
+                "started": "2026-12-16T16:00:25",
+                "elapsed_sec": 10.0,
+                "tool_calls": 2,
+                "tools_used": ["query_wazuh_history", "check_ssh_config"],
+                "steps": [],
+                "alert": {"rule": "wazuh_rule_5763", "src_ip": "192.168.56.10", "user": "root"},
+                "conclusion": {"verdict": "malicious_activity_likely", "severity": "high", "confidence": "high", "summary": "Run 25"},
+            }), encoding="utf-8")
+            self.assertEqual(count_real_react_runs(rdir), 26)
+
+            with patch.dict(os.environ, {"SOC_RUNS_DIR": tmpdir}):
+                with patch("app.check_webhook_port", return_value=True), patch("app.check_ollama_status", return_value=(True, "qwen3:4b")):
+                    payload = build_real_cockpit_payload()
+            self.assertEqual(payload["stats"]["wazuh_alerts_count"], 96)
+            self.assertEqual(payload["stats"]["react_runs_count"], 26)
+            self.assertLessEqual(len(payload["incidents"]), 30)
+
+    def test_cockpit_payload_skips_rejected_duplicate_tool_count(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rdir = Path(tmpdir)
+            run_data = {
+                "started": "2026-12-16T17:59:40",
+                "elapsed_sec": 74.9,
+                "model": "qwen3:4b",
+                "tool_calls": 2,
+                "tools_used": ["query_wazuh_history", "check_ssh_config"],
+                "steps": [
+                    {"step": 1, "tool": "query_wazuh_history", "args": {"src_ip": "192.168.56.10"}, "thought": "B1", "result": {"status": "ok"}},
+                    {"step": 2, "tool": "check_ssh_config", "args": {}, "thought": "B2", "result": {"status": "ok"}},
+                    {"step": None, "tool": "check_ssh_config", "args": {}, "thought": "B2", "result": {"status": "error", "error": "call rejected: this exact call was already made"}},
+                ],
+                "alert": {"rule": "wazuh_rule_5763", "src_ip": "192.168.56.10", "user": "root"},
+                "conclusion": {"verdict": "malicious_activity_likely", "severity": "high", "confidence": "high", "summary": "Test"},
+            }
+            (rdir / "run_20261216_175940.json").write_text(json.dumps(run_data), encoding="utf-8")
+            with patch.dict(os.environ, {"SOC_RUNS_DIR": tmpdir}):
+                with patch("app.check_webhook_port", return_value=True), patch("app.check_ollama_status", return_value=(True, "qwen3:4b")):
+                    payload = build_real_cockpit_payload()
+            self.assertEqual(len(payload["incidents"]), 1)
+            inc = payload["incidents"][0]
+            self.assertEqual(inc["toolCalls"], 2)
+            self.assertEqual(inc["aiModelBadge"], "qwen3:4b • 2 tools")
+            self.assertIn("2 tool calls", inc["meta"])
+            self.assertEqual(len([t for t in inc["timeline"] if t["isTool"]]), 2)
+            self.assertEqual(inc["ipLabel"], "IP nguồn thật")
+            self.assertEqual(inc["proposalBadge"], "Sẵn sàng chặn UFW")
 
 
 if __name__ == "__main__":

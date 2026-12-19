@@ -6,7 +6,7 @@ core/correlator.py - Bộ Tương Quan Chuỗi Tấn Công Nhiều Bước & B�
 Giải quyết 2 giới hạn cốt lõi của Wazuh Active Response mặc định:
 1. Stateful Kill-Chain Correlation:
    Liên kết các sự kiện rời rạc theo (src_ip, user) qua cửa sổ thời gian:
-     Stage 1: Dò mật khẩu / Quét tài khoản (Rule 5710, 5711, 5760, 5712, 5763)
+     Stage 1: Dò mật khẩu / Quét tài khoản (Rule 5710, 5712, 5716, 5760, 5763)
               — bao gồm cả tấn công chậm (Low-and-Slow < 8 lần) lọt ngưỡng Wazuh.
      Stage 2: Đăng nhập thành công sau khi thất bại (Rule 5715) -> Xâm nhập ban đầu.
      Stage 3: Leo thang đặc quyền Sudo hoặc sửa file hệ thống (Rule 5401/5402/5404/5405/550/5902)
@@ -61,7 +61,7 @@ ADVERSARIAL_PAYLOAD_RE = re.compile(
 
 SENSITIVE_FIM_PATHS = ("/etc/passwd", "/etc/shadow", "/etc/sudoers", "/etc/cron.d/", "/etc/ssh/sshd_config")
 
-AUTH_FAIL_RULES = {"5710", "5711", "5712", "5716", "5760", "5763"}
+AUTH_FAIL_RULES = {"5710", "5712", "5716", "5760", "5763"}
 AUTH_SUCCESS_RULES = {"5715"}
 SUDO_RULES = {"5401", "5402", "5403", "5404", "5405"}
 FIM_RULES = {"550", "5902"}
@@ -417,7 +417,7 @@ class KillChainCorrelator:
                 self._dirty_ip = resolved_ip
 
             # -----------------------------------------------------------------
-            # NHÁNH 1: SỰ KIỆN THẤT BẠI ĐĂNG NHẬP SSH (5710, 5711, 5760, 5712, 5763)
+            # NHÁNH 1: SỰ KIỆN THẤT BẠI ĐĂNG NHẬP SSH (5710, 5712, 5716, 5760, 5763)
             # -----------------------------------------------------------------
             if rule_id in AUTH_FAIL_RULES:
                 inc_count = _extract_failure_count_hint(full_log, default_inc=1)

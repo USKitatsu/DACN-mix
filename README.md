@@ -8,7 +8,7 @@ Hệ thống tác tử an ninh mạng tự trị (**Single-Agent Autonomous Cybe
 
 Hệ thống hoạt động trên môi trường triển khai thực tế 100%: Webhook được bảo vệ bằng **xác thực token (X-SOC-Token)**, mạng riêng **Host-Only (`192.168.56.0/24`)**, tiếp nhận xử lý qua **hàng đợi tuần tự (FIFO Queue)**, bóc tách và đối sánh quy tắc Wazuh, kết hợp cơ chế phân loại nhanh **Fast-Path Triage (<1ms)** cho các hành vi bảo trì hợp lệ.
 
-
+> 🎬 **Video Demo vận hành thực tế (04:08, 1080p):** [Xem trên YouTube](https://youtu.be/ZsurCt2Bivc) hoặc tệp [video/SOC_Agent_Demo_Edited.mp4](video/SOC_Agent_Demo_Edited.mp4).
 
 ---
 
@@ -39,7 +39,7 @@ auth.log trên endpoint
 
 ### Kiến trúc Hybrid 2 Tầng (Real-Time Defense + Non-Real-Time LLM):
 1. **Tầng 1 — Phản ứng không chờ LLM (logic ~8 ms; cả chuỗi trên máy ảo thực tế ~3–5 giây từ log đến UFW):**
-   - `integrations/wazuh_listener.py` nhận alert JSON từ Wazuh Webhook (`5710/5711/5712/5715/5760/5763/5401..5405/550/5902`) qua `ThreadingHTTPServer` (hỗ trợ **HTTPS TLS**, **Fail-Closed Token**, khóa IP nguồn chỉ nhận từ Wazuh Manager `192.168.56.101`), trả HTTP 200 trong `<5ms`.
+   - `integrations/wazuh_listener.py` nhận alert JSON từ Wazuh Webhook (`5710/5712/5715/5716/5760/5763/5401..5405/550/5902`) qua `ThreadingHTTPServer` (hỗ trợ **HTTPS TLS**, **Fail-Closed Token**, khóa IP nguồn chỉ nhận từ Wazuh Manager `192.168.56.101`), trả HTTP 200 ACK bất đồng bộ (xếp vào `alert_queue`).
    - `core/correlator.py` (**Stateful Kill-Chain Correlator + Anti-Lockout & Trusted Admin Shell Guard**) lưu trạng thái trượt trên **SQLite (`runs/correlator_state.db`)** (không mất bối cảnh khi khởi động lại listener), nối chuỗi tấn công nhiều bước (*Dò mật khẩu ➔ Đăng nhập thành công ➔ Leo quyền Sudo/FIM*, kể cả *Low-and-Slow <8 lần*), truy ngược IP nguồn khi log `sudo`/`FIM` thiếu IP, lọc không khóa nhầm Admin gõ sai mật khẩu và không ngắt phiên khi Admin xác thực **SSH Key** từ `PROTECTED_IPS` (`0` lần sai mật khẩu) chạy `sudo su -`.
    - `core/policy_engine.py` thẩm định Whitelist/Rate-limit, bảo vệ `PROTECTED_IPS` khỏi cả `block_ip` lẫn `terminate_session`/`lock_user`, và kích hoạt **UFW Block IP + Ngắt phiên SSH đúng theo `(user, IP)`** ngay lập tức mà không đợi mô hình AI.
 2. **Tầng 2 — Điều tra ReAct đa bước bất đồng bộ (2–3 công cụ/ca, vài phút trên GPU 4GB):**
@@ -169,7 +169,7 @@ soc-agent/
 │   ├── benchmark_wazuh.py         # Đánh giá định lượng hiệu năng và độ chính xác (40 kịch bản)
 │   ├── compare_wazuh_vs_agent.py  # So sánh Playbook cố định (Wazuh) vs AI SOC Agent trên 20 kịch bản
 │   └── security_audit.py          # Quét kiểm tra an toàn mã nguồn, chống rò rỉ Secret / Token
-├── docs/images/                 # Ảnh minh chứng thực nghiệm trên Lab 3 máy ảo
+├── docs/images/                 # Ảnh minh chứng thực nghiệm trên Lab (1 Windows vật lý + 2 VM)
 ├── app.py                       # Backend & API điều phối AI SOC Command Center (Streamlit UI)
 ├── index.html                   # Giao diện Stitch SOC Cockpit kết nối dữ liệu thực tế từ runs/
 ├── cli.py                       # Giao diện dòng lệnh hợp nhất (Unified CLI)
@@ -324,7 +324,7 @@ Mở cửa sổ PowerShell khác và chạy:
 #### Cách 4: Chạy Toàn Bộ Bộ Kiểm Thử An Toàn & So Sánh Với Wazuh Mặc Định
 
 ```powershell
-# Chạy toàn bộ 83 Unit/Integration tests + 11 Detection rules + Security Audit
+# Chạy toàn bộ 91 Unit/Integration tests + 11 Detection rules + Security Audit
 .venv\Scripts\python.exe cli.py test
 
 # So sánh Playbook cố định (Wazuh) vs AI SOC Agent — chỉ Tầng 1 (nhanh)
@@ -336,7 +336,7 @@ Mở cửa sổ PowerShell khác và chạy:
 # Thêm Tầng 2 ReAct chạy thật trên Ollama cho toàn bộ 20 kịch bản (lâu, ~30–60 phút)
 .venv\Scripts\python.exe cli.py benchmark-compare --live-llm
 
-# Khởi chạy hệ thống thực tế trên 3 máy ảo (xóa state cũ + bật HTTPS TLS)
+# Khởi chạy hệ thống thực tế trên Lab (1 Windows vật lý + 2 VM, xóa state cũ + bật HTTPS TLS)
 .venv\Scripts\python.exe cli.py listen --reset-state --tls
 ```
 

@@ -194,7 +194,7 @@ def normalize_wazuh_alert(payload: dict) -> dict:
     Chuẩn hóa JSON payload từ Wazuh thành đối tượng Alert chuẩn của hệ thống AI SOC.
     Đối chiếu các Rule IDs của Wazuh:
       - 5710: sshd: Attempt to login using a non-existent user (Level 5)
-      - 5711: sshd: authentication failed (Level 5)
+      - 5716: sshd: authentication failed. (Level 5)
       - 5712: sshd: brute force trying to get access to the system (Level 10 - non-existent user)
       - 5760: sshd: Authentication failed with an existing user (Level 5)
       - 5763: sshd: brute force trying to get access to the system. Authentication failed (Level 10 - existing user)

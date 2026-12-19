@@ -13,7 +13,7 @@ except ImportError:
 # Vòng lặp ReAct đa bước: mặc định tối đa 3 bước gọi công cụ (có thể tăng qua MAX_INVESTIGATION_STEPS, tối thiểu 2 bước kiểm chứng chéo)
 MAX_STEPS = int(os.getenv("MAX_INVESTIGATION_STEPS", "3"))
 MIN_STEPS = int(os.getenv("MIN_INVESTIGATION_STEPS", "2"))
-MAX_OUTPUT_CHARS = 700  # Giới hạn độ dài từng kết quả tool để tổng prompt luôn gọn trong num_ctx=4096
+MAX_OUTPUT_CHARS = 900  # Giới hạn độ dài từng kết quả tool để tổng prompt luôn gọn trong num_ctx=4096
 
 ALLOWED_ARGS = {
     "search_auth_logs": {"src_ip", "user", "lines"},
@@ -102,7 +102,7 @@ def build_user_prompt(alert, steps, must_conclude, max_steps=None, min_steps=Non
     if steps:
         parts.append("\nINVESTIGATION LOOP SO FAR (ReAct Trace):")
         for i, s in enumerate(steps, 1):
-            if s.get("tool") in TOOLS:
+            if _is_executed_tool_step(s):
                 called_tools.append(s["tool"])
             thought_txt = s.get("thought") or s.get("reason") or ""
             parts.append(f"Step {i}: thought=\"{thought_txt}\" | tool={s['tool']} args={json.dumps(s['args'], ensure_ascii=False)}")
@@ -139,6 +139,19 @@ def build_user_prompt(alert, steps, must_conclude, max_steps=None, min_steps=Non
             "Reason step-by-step in 'thought': if another unchecked tool is needed to verify blast radius, privilege changes, or persistence, call it (Form 1); "
             "otherwise synthesize all findings and conclude (Form 2)."
         )
+    if steps and steps[-1].get("tool") == "(none)":
+        last_err = (steps[-1].get("result") or {}).get("error", "")
+        if must_conclude or used >= eff_max:
+            parts.append(
+                f"PREVIOUS RESPONSE ERROR: {last_err}. "
+                'Return ONE valid Form 2 JSON object with "action": "conclude" and ALL keys: '
+                'thought, verdict, severity, confidence, summary, evidence, missing_data, recommended_actions.'
+            )
+        else:
+            parts.append(
+                f"PREVIOUS RESPONSE ERROR: {last_err}. "
+                'Return ONE valid JSON object with "action": "call_tool" or "action": "conclude".'
+            )
     return "\n".join(parts)
 
 
@@ -151,6 +164,49 @@ def validate_call(tool, args):
     if extra:
         return f"unexpected args {sorted(extra)}"
     return None
+
+
+def _normalize_conclusion(c: dict) -> dict:
+    out = dict(c)
+    for k in ("verdict", "severity", "confidence"):
+        if isinstance(out.get(k), str):
+            out[k] = out[k].strip().lower()
+    verdict_map = {
+        "malicious": "malicious_activity_likely",
+        "likely_malicious": "malicious_activity_likely",
+        "confirmed_malicious": "malicious_activity_likely",
+        "attack": "malicious_activity_likely",
+        "true_positive": "malicious_activity_likely",
+        "suspicious": "suspicious_needs_more_data",
+        "needs_more_data": "suspicious_needs_more_data",
+        "needs_investigation": "suspicious_needs_more_data",
+        "benign": "benign_likely",
+        "safe": "benign_likely",
+        "normal": "benign_likely",
+        "false_positive": "benign_likely",
+        "unknown": "insufficient_data",
+        "inconclusive": "insufficient_data",
+    }
+    if out.get("verdict") in verdict_map:
+        out["verdict"] = verdict_map[out["verdict"]]
+    sev_map = {
+        "warn": "medium",
+        "warning": "medium",
+        "none": "info",
+    }
+    if out.get("severity") in sev_map:
+        out["severity"] = sev_map[out["severity"]]
+    for k in ("evidence", "missing_data", "recommended_actions"):
+        val = out.get(k)
+        if val is None:
+            out[k] = []
+        elif isinstance(val, str):
+            out[k] = [val] if val.strip() else []
+    if not str(out.get("summary") or "").strip():
+        thought_val = str(out.get("thought") or "").strip()
+        if thought_val:
+            out["summary"] = thought_val
+    return out
 
 
 def validate_conclusion(c):
@@ -228,6 +284,8 @@ def investigate(alert, client=None, verbose=True, on_step_callback=None, max_ste
                     print(f"  ↻ [JSON lỗi/bị cắt] Yêu cầu mô hình trả lời lại ngắn gọn (lần {format_retries}/{MAX_FORMAT_RETRIES}).")
                 continue
             steps.append(_error_step("llm", msg))
+            if verbose:
+                print(f"  ❌ [LỖI LLM] {msg}")
             if on_step_callback:
                 on_step_callback("error", {"error": msg})
             break
@@ -241,6 +299,14 @@ def investigate(alert, client=None, verbose=True, on_step_callback=None, max_ste
 
         action = d.get("action")
         thought = str(d.get("thought") or d.get("reason") or "").strip()[:800]
+
+        if action not in ("conclude", "call_tool"):
+            if "verdict" in d or (must and any(k in d for k in ("summary", "evidence", "severity"))):
+                action = "conclude"
+                d["action"] = "conclude"
+            elif "tool" in d and d.get("tool") in TOOLS and not must:
+                action = "call_tool"
+                d["action"] = "call_tool"
 
         if action == "conclude":
             # Nếu Agent định kết luận quá sớm (< eff_min công cụ khác nhau) khi chưa được nhắc và còn ngân sách bước
@@ -265,6 +331,7 @@ def investigate(alert, client=None, verbose=True, on_step_callback=None, max_ste
                     print(f"  ↻ [ReAct Guard] Agent định kết luận sớm ({len(distinct_tools)}/{eff_min} tool) -> Yêu cầu kiểm chứng chéo thêm công cụ.")
                 continue
 
+            d = _normalize_conclusion(d)
             err = validate_conclusion(d)
             if err is None:
                 if thought and not d.get("thought"):
@@ -338,16 +405,38 @@ def investigate(alert, client=None, verbose=True, on_step_callback=None, max_ste
                     print(f"     📝 Mục đích: {reason}")
             continue
 
+        if action == "call_tool" and must:
+            steps.append(_error_step(
+                "format",
+                "step limit reached; you MUST return action='conclude' with verdict, severity, confidence, summary, evidence, missing_data, recommended_actions",
+            ))
+            continue
+
         steps.append(_error_step("format", f"unusable action '{action}'"))
 
     if conclusion is None:
-        conclusion = {
-            "action": "conclude", "verdict": "insufficient_data", "severity": "unknown", "confidence": "low",
-            "thought": "Vòng lặp điều tra kết thúc khi chưa thu được kết luận JSON hợp lệ.",
-            "summary": "Agent không đưa ra được kết luận hợp lệ trong giới hạn bước cho phép.",
-            "evidence": [], "missing_data": ["Kết luận từ mô hình"], "recommended_actions": ["Người vận hành xem lại thủ công"],
-            "fallback": True,
-        }
+        if steps and steps[-1].get("reason") == "llm":
+            llm_err = str((steps[-1].get("result") or {}).get("error") or "").strip()
+            conclusion = {
+                "action": "conclude", "verdict": "insufficient_data", "severity": "unknown", "confidence": "low",
+                "thought": "Không thể gọi mô hình Ollama cục bộ để thực hiện vòng lặp ReAct.",
+                "summary": f"Lỗi kết nối/gọi mô hình AI cục bộ: {llm_err}",
+                "evidence": [],
+                "missing_data": ["Kết nối tới máy chủ Ollama cục bộ (127.0.0.1:11434)"],
+                "recommended_actions": [
+                    "Khởi động Ollama (ứng dụng Ollama hoặc lệnh 'ollama serve') và kiểm tra lại mô hình qwen3:4b",
+                    "Người vận hành xem lại sự cố thủ công",
+                ],
+                "fallback": True,
+            }
+        else:
+            conclusion = {
+                "action": "conclude", "verdict": "insufficient_data", "severity": "unknown", "confidence": "low",
+                "thought": "Vòng lặp điều tra kết thúc khi chưa thu được kết luận JSON hợp lệ.",
+                "summary": "Agent không đưa ra được kết luận hợp lệ trong giới hạn bước cho phép.",
+                "evidence": [], "missing_data": ["Kết luận từ mô hình"], "recommended_actions": ["Người vận hành xem lại thủ công"],
+                "fallback": True,
+            }
 
     executed_steps = [s for s in steps if _is_executed_tool_step(s)]
     tools_used = [s["tool"] for s in executed_steps]

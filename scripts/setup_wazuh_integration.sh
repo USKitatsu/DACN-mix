@@ -100,7 +100,7 @@ echo "[+] Đã tạo script ${INTEGRATION_SCRIPT} thành công."
 
 # 2. Cấu hình ossec.conf (loại bỏ khối trùng lặp & chèn đúng 1 khối trước thẻ </ossec_config> cuối cùng)
 echo "[*] 2/3. Đang cập nhật khối <integration> duy nhất trong ${OSSEC_CONF}..."
-RULE_FILTER="5710,5711,5712,5715,5760,5763,5401,5402,5403,5404,5405,550,5902"
+RULE_FILTER="5710,5712,5715,5716,5760,5763,5401,5402,5403,5404,5405,550,5902"
 
 python3 - "$OSSEC_CONF" "$HOOK_URL" "$AUTH_TOKEN" "$RULE_FILTER" << 'PYEOF'
 import re

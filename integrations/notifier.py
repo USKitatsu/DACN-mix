@@ -111,7 +111,16 @@ def build_alert_html(alert: dict, run: dict = None, response_info: dict = None) 
         evidence_html = "<li>Được phát hiện trực tiếp từ luồng sự kiện phân tích log hệ thống.</li>"
 
     # Chuỗi điều tra ReAct đa bước (Tool Calls & Suy luận)
-    react_steps = [s for s in (run.get("steps") or []) if isinstance(s, dict) and s.get("tool") and not str(s.get("tool")).startswith("(")]
+    def _is_rejected_duplicate(st: dict) -> bool:
+        res = st.get("result") or {}
+        return res.get("status") == "error" and "call rejected" in str(res.get("error", ""))
+
+    # Bỏ các lệnh gọi bị chặn do trùng lặp (không thực thi công cụ) để khớp với run["tool_calls"]
+    react_steps = [
+        s for s in (run.get("steps") or [])
+        if isinstance(s, dict) and s.get("tool") and not str(s.get("tool")).startswith("(")
+        and not _is_rejected_duplicate(s)
+    ]
     if react_steps:
         step_rows = []
         for idx_s, st in enumerate(react_steps, 1):
@@ -152,10 +161,12 @@ def build_alert_html(alert: dict, run: dict = None, response_info: dict = None) 
         
         <!-- Header Banner -->
         <div style="background: linear-gradient(90deg, {color['bg']}, #111827); border-bottom: 2px solid {color['border']}; padding: 20px 24px;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; color: #94a3b8;">🛡️ AI SOC DEFENSE PLATFORM</span>
-                <span style="background-color: {color['badge']}; color: #ffffff; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 800; letter-spacing: 1px;">{sev} SEVERITY</span>
-            </div>
+            <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                    <td style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; color: #94a3b8; vertical-align: middle;">🛡️ AI SOC DEFENSE PLATFORM</td>
+                    <td style="text-align: right; vertical-align: middle;"><span style="background-color: {color['badge']}; color: #ffffff; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 800; letter-spacing: 1px;">{sev} SEVERITY</span></td>
+                </tr>
+            </table>
             <h1 style="margin: 10px 0 0 0; font-size: 20px; font-weight: 700; color: #ffffff; line-height: 1.3;">
                 🚨 Cảnh Báo An Ninh: {rule.upper()}
             </h1>
@@ -224,8 +235,8 @@ def build_alert_html(alert: dict, run: dict = None, response_info: dict = None) 
 
         <!-- Footer -->
         <div style="background-color: #0d131f; border-top: 1px solid #1e293b; padding: 14px 24px; font-size: 11px; color: #64748b; text-align: center;">
-            Hệ thống AI SOC Agent hoạt động độc lập tại máy trạm cục bộ (Air-Gapped / Local LLM).<br>
-            Bảo mật tối đa dữ liệu nhạy cảm theo tiêu chuẩn Zero Cloud Data Leakage.
+            Suy luận AI chạy cục bộ qua Ollama (Local LLM), không gọi API mô hình đám mây.<br>
+            Bản tin tóm tắt sự cố này được gửi tự động qua SMTP/STARTTLS theo cấu hình quản trị viên.
         </div>
 
     </div>

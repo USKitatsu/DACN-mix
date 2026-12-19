@@ -172,6 +172,66 @@ def check_ollama_status() -> Tuple[bool, str]:
     return False, "Ngoại tuyến"
 
 
+_COUNT_CACHE_LOCK = threading.Lock()
+_ALERT_COUNT_CACHE: Dict[Tuple[str, int, int], int] = {}
+_RUN_COUNT_CACHE: Dict[Tuple[str, Tuple[Tuple[str, int, int], ...]], int] = {}
+_COUNT_CACHE_MAX_ENTRIES = 8
+
+
+def _is_agent_soc_alert(alt: Dict[str, Any], raw: Dict[str, Any]) -> bool:
+    data = raw.get("data") or {}
+    full_log = raw.get("full_log") or alt.get("summary") or ""
+    user = alt.get("user") or data.get("dstuser") or data.get("srcuser") or ""
+    return user == "agent_soc" or "agent_soc" in full_log
+
+
+def count_real_wazuh_alerts(runs_path: Path) -> int:
+    """Đếm tổng số cảnh báo Wazuh thật đã lọc trùng alert id và bỏ qua agent_soc (cache theo mtime_ns/size)."""
+    path = runs_path / "wazuh_alerts.jsonl"
+    try:
+        st_info = path.stat()
+    except OSError:
+        return 0
+    cache_key = (str(path.resolve()), st_info.st_mtime_ns, st_info.st_size)
+    with _COUNT_CACHE_LOCK:
+        cached = _ALERT_COUNT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    seen_ids = set()
+    total = 0
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                raw = obj.get("raw_wazuh") or {}
+                alt = obj.get("alert") or {}
+                wid = raw.get("id")
+                if wid:
+                    if wid in seen_ids:
+                        continue
+                    seen_ids.add(wid)
+                if _is_agent_soc_alert(alt, raw):
+                    continue
+                total += 1
+    except OSError:
+        return 0
+
+    with _COUNT_CACHE_LOCK:
+        if len(_ALERT_COUNT_CACHE) >= _COUNT_CACHE_MAX_ENTRIES:
+            _ALERT_COUNT_CACHE.clear()
+        _ALERT_COUNT_CACHE[cache_key] = total
+    return total
+
+
 def load_real_wazuh_alerts(runs_path: Path, max_items: int = 80) -> List[Dict[str, Any]]:
     lines = _read_tail_lines(runs_path / "wazuh_alerts.jsonl", max_lines=max_items * 3, max_bytes=900_000)
     seen_ids = set()
@@ -191,9 +251,9 @@ def load_real_wazuh_alerts(runs_path: Path, max_items: int = 80) -> List[Dict[st
         rule = raw.get("rule") or {}
         data = raw.get("data") or {}
         full_log = raw.get("full_log") or alt.get("summary") or ""
-        user = alt.get("user") or data.get("dstuser") or data.get("srcuser") or ""
-        if user == "agent_soc" or "agent_soc" in full_log:
+        if _is_agent_soc_alert(alt, raw):
             continue
+        user = alt.get("user") or data.get("dstuser") or data.get("srcuser") or ""
         rule_id = str((alt.get("wazuh") or {}).get("rule_id") or rule.get("id") or "N/A")
         level = int((alt.get("wazuh") or {}).get("level") or rule.get("level") or 0)
         desc = (alt.get("wazuh") or {}).get("description") or rule.get("description") or alt.get("summary") or ""
@@ -234,6 +294,42 @@ def load_real_react_runs(runs_path: Path, max_runs: int = 25) -> List[Dict[str, 
         except Exception:
             continue
     return runs
+
+
+def count_real_react_runs(runs_path: Path) -> int:
+    """Đếm tổng số phiên điều tra ReAct hợp lệ trong runs/ (cache theo chữ ký stat các tệp run_*.json)."""
+    if not runs_path.exists():
+        return 0
+    sig_items: List[Tuple[str, int, int]] = []
+    files: List[Path] = []
+    for f in runs_path.glob("run_*.json"):
+        try:
+            st_info = f.stat()
+        except OSError:
+            continue
+        sig_items.append((f.name, st_info.st_mtime_ns, st_info.st_size))
+        files.append(f)
+    sig_items.sort()
+    cache_key = (str(runs_path.resolve()), tuple(sig_items))
+    with _COUNT_CACHE_LOCK:
+        cached = _RUN_COUNT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    total = 0
+    for f in files:
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "conclusion" in data:
+                total += 1
+        except Exception:
+            continue
+
+    with _COUNT_CACHE_LOCK:
+        if len(_RUN_COUNT_CACHE) >= _COUNT_CACHE_MAX_ENTRIES:
+            _RUN_COUNT_CACHE.clear()
+        _RUN_COUNT_CACHE[cache_key] = total
+    return total
 
 
 def load_real_audit_logs(runs_path: Path, max_items: int = 40) -> List[Dict[str, Any]]:
@@ -283,7 +379,7 @@ def _build_policy_checks(src_ip: str, is_blocked: bool, block_info: Optional[dic
             "Sự kiện không kèm địa chỉ IPv4 để cách ly tường lửa.",
             [{"ok": False, "text": "Không xác định được IP nguồn hợp lệ trong cảnh báo."}],
         )
-    protected = is_protected_ip(src_ip)
+    protected, _ = is_protected_ip(src_ip)
     if is_blocked:
         rem = ""
         if block_info and block_info.get("expires_at"):
@@ -324,6 +420,8 @@ def _build_policy_checks(src_ip: str, is_blocked: bool, block_info: Optional[dic
 def build_real_cockpit_payload() -> Dict[str, Any]:
     """Tổng hợp toàn bộ dữ liệu THẬT từ runs/ thành JSON cho giao diện Stitch Cyber Cockpit."""
     rdir = _runs_dir()
+    total_alerts_count = count_real_wazuh_alerts(rdir)
+    total_runs_count = count_real_react_runs(rdir)
     alerts = load_real_wazuh_alerts(rdir, max_items=80)
     runs = load_real_react_runs(rdir, max_runs=20)
     active_blocks = load_active_blocks(str(rdir))
@@ -343,7 +441,15 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
         sev_label, sev_cls = _sev_ui(concl.get("severity") or alt.get("severity_hint") or "medium")
         ver_label, ver_cls = _verdict_ui(concl.get("verdict") or "")
 
-        steps = [s for s in (r.get("steps") or []) if isinstance(s, dict) and s.get("tool") and not str(s.get("tool")).startswith("(")]
+        def _is_rejected_dup(st: dict) -> bool:
+            res = st.get("result") or {}
+            return res.get("status") == "error" and "call rejected" in str(res.get("error", ""))
+
+        steps = [
+            s for s in (r.get("steps") or [])
+            if isinstance(s, dict) and s.get("tool") and not str(s.get("tool")).startswith("(")
+            and not _is_rejected_dup(s)
+        ]
         timeline = []
         for idx_s, s in enumerate(steps, 1):
             st_status = str((s.get("result") or {}).get("status") or "ok").upper()
@@ -366,24 +472,25 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
         mitre_str = f"{', '.join(mitre_ids)} • {', '.join(mitre_tac)}" if mitre_ids else "MITRE ATT&CK (ReAct)"
         started = str(r.get("started") or "")
 
+        tool_count = int(r.get("tool_calls", len(steps)))
         incidents.append({
             "id": r.get("_file", f"run-{len(incidents)}"),
             "shortId": r.get("_file", "").replace(".json", ""),
             "title": w.get("description") or alt.get("summary") or f"Sự cố {rule_id}",
             "severity": sev_label,
             "severityClass": sev_cls,
-            "meta": f"{r.get('_file')} • Rule {rule_id} • {r.get('tool_calls', len(steps))} tool calls • {r.get('elapsed_sec', 0)}s",
+            "meta": f"{r.get('_file')} • Rule {rule_id} • {tool_count} tool calls • {r.get('elapsed_sec', 0)}s",
             "sourceLabel": f"Phiên thật: runs/{r.get('_file')}",
             "timeShort": started[11:19] if len(started) >= 19 else started,
-            "toolCalls": int(r.get("tool_calls", len(steps))),
+            "toolCalls": tool_count,
             "aiTitle": "KẾT LUẬN VÒNG LẶP REACT ĐA BƯỚC",
-            "aiModelBadge": f"{r.get('model', 'qwen3:4b')} • {len(steps)} tools",
+            "aiModelBadge": f"{r.get('model', 'qwen3:4b')} • {tool_count} tools",
             "aiVerdictBadge": ver_label,
             "aiVerdictClass": ver_cls,
             "aiSummary": concl.get("summary") or "Không có tóm tắt.",
             "endpoint": f"{w.get('agent_name', 'ubuntu-lab')} ({w.get('agent_id', '001')})",
             "srcIp": src_ip,
-            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip) else "IP nguồn thật"),
+            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip)[0] else "IP nguồn thật"),
             "account": str(alt.get("user") or "N/A"),
             "mitre": mitre_str,
             "timeline": timeline,
@@ -421,7 +528,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "aiSummary": f"Cảnh báo thật từ Wazuh: {a['description']} | Tài khoản: {a['user']} | IP: {src_ip}.",
             "endpoint": a["endpoint"],
             "srcIp": src_ip,
-            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip) else "Wazuh Event"),
+            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip)[0] else "Wazuh Event"),
             "account": a["user"],
             "mitre": a["mitre"],
             "timeline": [
@@ -462,11 +569,11 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "synced_at": datetime.now().strftime("%H:%M:%S"),
         },
         "stats": {
-            "react_runs_count": len(runs),
+            "react_runs_count": total_runs_count,
             "avg_tool_calls": avg_tools,
             "high_severity_count": high_cnt,
             "active_blocks_count": len(active_blocks),
-            "wazuh_alerts_count": len(alerts),
+            "wazuh_alerts_count": total_alerts_count,
         },
         "incidents": incidents,
         "terminal_logs": terminal_logs[:80],
