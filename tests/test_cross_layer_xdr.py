@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""
+tests/test_cross_layer_xdr.py - Kiểm thử tích hợp xuyên tầng SentinelXDR:
+1. RTInferenceEngine (XGBoost E2) + exact TreeSHAP additivity error < 1e-3 trên mẫu thật.
+2. NidsSocBridge sinh payload hợp lệ, ánh xạ MITRE ATT&CK và debounce theo cửa sổ thời gian.
+3. Webhook /api/v1/nids-alert: Fail-Closed 401 (thiếu token), 422 (sai schema), 200 (hợp lệ).
+4. Cross-Layer Kill-Chain: Nmap -> SSH chậm vào admin_duytien hủy miễn trừ Anti-Lockout.
+5. DOS_SYN_Hping: chặn IP tấn công, nhưng PolicyEngine TỪ CHỐI chặn Protected IP (192.168.56.1).
+6. E1 Distributed Botnet Password Spraying: 3 IP x 2 lỗi -> FAST_BLOCK (T1110.003).
+7. Tool #7 query_nids_shap_flows (Zero-Trust) + tích hợp prompt agent.py + Cockpit app.py.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pandas as pd
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from core import agent
+from core.correlator import KillChainCorrelator
+from integrations.wazuh_listener import (
+    WazuhWebhookManager,
+    WazuhWebhookServer,
+    normalize_nids_alert,
+    normalize_wazuh_alert,
+    validate_nids_payload_schema,
+)
+from nids.engine import RTInferenceEngine
+from nids.soc_bridge import DEFAULT_SAMPLE_CSV, NidsSocBridge
+from telemetry.tools import TOOLS, query_nids_shap_flows
+import app as cockpit_app
+
+
+def _wazuh_payload(rule_id: str, level: int, desc: str, src_ip: str, user: str, log: str, ts_dt: datetime, srcuser=None) -> dict:
+    data = {}
+    if src_ip:
+        data["srcip"] = src_ip
+    if user:
+        data["dstuser"] = user
+    if srcuser:
+        data["srcuser"] = srcuser
+    return {
+        "timestamp": ts_dt.isoformat(),
+        "rule": {"id": rule_id, "level": level, "description": desc},
+        "agent": {"id": "001", "name": "ubuntu-lab", "ip": "192.168.56.101"},
+        "data": data,
+        "full_log": log,
+    }
+
+
+class TestCrossLayerSentinelXDR(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = RTInferenceEngine()
+        cls.sample_df = pd.read_csv(DEFAULT_SAMPLE_CSV)
+        cls.base_ts = datetime(2026, 12, 20, 10, 0, 0, tzinfo=timezone.utc)
+
+    def _pick_attack_payload(self, label: str, src_ip: str = "198.51.100.70", burst: int = 1) -> dict:
+        bridge = NidsSocBridge(engine=self.engine, debounce_sec=0.0)
+        sub = self.sample_df[self.sample_df["Research_label"] == label]
+        self.assertGreater(len(sub), 0, f"Thiếu nhãn '{label}' trong CSV mẫu")
+        for _, row in sub.iterrows():
+            p = bridge.analyze_flow(
+                row.to_dict(),
+                meta={"src_ip": src_ip, "dst_ip": "192.168.56.101", "proto": str(row.get("proto", "tcp"))},
+                force_emit=True,
+                timestamp_iso=self.base_ts.isoformat(),
+            )
+            if p and p["predicted_label"] == label:
+                p["burst_flow_count"] = burst
+                return p
+        self.fail(f"Mô hình E2 không dự đoán ra nhãn '{label}' trên mẫu thử")
+
+    def test_01_rt_engine_and_exact_treeshap_additivity(self):
+        row = self.sample_df[self.sample_df["Research_label"] == "DOS_SYN_Hping"].iloc[0].to_dict()
+        pred = self.engine.predict_one(row)
+        self.assertTrue(pred["is_attack"])
+        self.assertEqual(pred["predicted_label"], "DOS_SYN_Hping")
+        shap_res = self.engine.explain_encoded(pred["encoded_row"], pred["raw_row"], target_class_idx=pred["predicted_idx"], top_k=8)
+        self.assertLess(shap_res["additivity_error"], 1e-3)
+        self.assertEqual(len(shap_res["top_contributions"]), 8)
+        self.assertIn("raw margin", shap_res["note"])
+
+    def test_02_soc_bridge_mitre_mapping_and_debounce(self):
+        bridge = NidsSocBridge(engine=self.engine, debounce_sec=10.0)
+        row = self.sample_df[self.sample_df["Research_label"] == "NMAP_XMAS_TREE_SCAN"].iloc[0].to_dict()
+        meta = {"src_ip": "198.51.100.71", "dst_ip": "192.168.56.101", "proto": "tcp"}
+
+        p1 = bridge.analyze_flow(row, meta=meta, now_ts=100.0)
+        self.assertIsNotNone(p1)
+        self.assertEqual(p1["category"], "recon")
+        self.assertIn("T1595.002", p1["mitre_id"])
+        valid, msg = validate_nids_payload_schema(p1)
+        self.assertTrue(valid, msg)
+
+        # Trong cửa sổ debounce -> bị gom, chưa phát trùng
+        p2 = bridge.analyze_flow(row, meta=meta, now_ts=102.0)
+        self.assertIsNone(p2)
+
+        # Sau cửa sổ debounce -> phát lại kèm burst_flow_count = 2
+        p3 = bridge.analyze_flow(row, meta=meta, now_ts=111.0)
+        self.assertIsNotNone(p3)
+        self.assertEqual(p3["burst_flow_count"], 2)
+
+    def test_03_webhook_nids_endpoint_auth_and_schema(self):
+        valid_payload = self._pick_attack_payload("NMAP_XMAS_TREE_SCAN", src_ip="198.51.100.72")
+        test_tok = "unit-test-nids-auth-value"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_dir = os.environ.get("SOC_RUNS_DIR")
+            os.environ["SOC_RUNS_DIR"] = tmpdir
+            srv = WazuhWebhookServer(
+                host="127.0.0.1",
+                port=0,
+                auto_block=False,
+                test_mode=True,
+                auth_token=test_tok,
+                use_tls=False,
+            )
+            try:
+                with patch("integrations.wazuh_listener.investigate", return_value={"model": "mock", "tool_calls": 0, "tools_used": [], "conclusion": {"verdict": "suspicious_needs_more_data", "severity": "medium", "confidence": "medium", "summary": "ok"}}), \
+                     patch("integrations.wazuh_listener.send_alert_email", return_value={"status": "skipped", "preview_path": "x"}):
+                    srv.start(blocking=False)
+                    port = srv.httpd.server_address[1]
+                    url = f"http://127.0.0.1:{port}/api/v1/nids-alert"
+
+                    # 1. Thiếu token -> 401 Fail-Closed
+                    r_401 = httpx.post(url, json=valid_payload, timeout=5.0)
+                    self.assertEqual(r_401.status_code, 401)
+
+                    # 2. Sai schema -> 422
+                    r_422 = httpx.post(url, json={"src_ip": "not-an-ip"}, headers={"X-SOC-Token": test_tok}, timeout=5.0)
+                    self.assertEqual(r_422.status_code, 422)
+
+                    # 3. Hợp lệ -> 200
+                    r_200 = httpx.post(url, json=valid_payload, headers={"X-SOC-Token": test_tok}, timeout=5.0)
+                    self.assertEqual(r_200.status_code, 200)
+                    srv.manager.alert_queue.join()
+                    self.assertEqual(srv.manager.total_nids_alerts_received, 1)
+                    self.assertTrue((Path(tmpdir) / "nids_alerts.jsonl").exists())
+            finally:
+                srv.stop()
+                if orig_dir is None:
+                    os.environ.pop("SOC_RUNS_DIR", None)
+                else:
+                    os.environ["SOC_RUNS_DIR"] = orig_dir
+
+    def test_04_nmap_cancels_anti_lockout_typo_protection(self):
+        correlator = KillChainCorrelator(window_sec=300.0)
+        attacker_ip = "198.51.100.73"
+
+        p_nmap = self._pick_attack_payload("NMAP_XMAS_TREE_SCAN", src_ip=attacker_ip, burst=1)
+        dec_nmap = correlator.evaluate_event(normalize_nids_alert(p_nmap), p_nmap)
+        self.assertEqual(dec_nmap.route, "TELEMETRY_ONLY")
+        self.assertIn("T1595.002", dec_nmap.mitre_techniques)
+
+        # Sau khi đã quét Nmap, dù chỉ dò chậm 3 lần vào 'admin_duytien' cũng phải bị chặn!
+        dec_last = None
+        for i in range(3):
+            pw = _wazuh_payload(
+                "5760", 5, "sshd: Authentication failed.", attacker_ip, "admin_duytien",
+                f"Failed password for admin_duytien from {attacker_ip} port 5200{i} ssh2",
+                self.base_ts + timedelta(seconds=5 + i * 3),
+            )
+            dec_last = correlator.evaluate_event(normalize_wazuh_alert(pw), pw)
+        self.assertEqual(dec_last.route, "MULTISTEP_CONTAINMENT")
+        self.assertTrue(dec_last.should_block_ip)
+        self.assertIn("T1595.002", dec_last.mitre_techniques)
+        self.assertIn("T1110", dec_last.mitre_techniques)
+
+    def test_05_dos_blocks_attacker_but_refuses_protected_ip(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_dir = os.environ.get("SOC_RUNS_DIR")
+            os.environ["SOC_RUNS_DIR"] = tmpdir
+            try:
+                mgr = WazuhWebhookManager(auto_block=True, test_mode=True, async_ai=False)
+                with patch("integrations.wazuh_listener.investigate", return_value={"model": "mock", "tool_calls": 0, "tools_used": [], "conclusion": {"verdict": "malicious_activity_likely", "severity": "high", "confidence": "high", "summary": "ok"}}), \
+                     patch("integrations.wazuh_listener.send_alert_email", return_value={"status": "skipped", "preview_path": "x"}):
+                    p_evil = self._pick_attack_payload("DOS_SYN_Hping", src_ip="198.51.100.74", burst=5)
+                    res_evil = mgr.process_nids_alert(p_evil)
+                    self.assertEqual(res_evil["response"]["action"], "block_ip")
+                    self.assertEqual(res_evil["response"]["status"], "blocked")
+
+                    p_prot = self._pick_attack_payload("DOS_SYN_Hping", src_ip="192.168.56.1", burst=5)
+                    res_prot = mgr.process_nids_alert(p_prot)
+                    self.assertEqual(res_prot["response"]["status"], "rejected")
+            finally:
+                if orig_dir is None:
+                    os.environ.pop("SOC_RUNS_DIR", None)
+                else:
+                    os.environ["SOC_RUNS_DIR"] = orig_dir
+
+    def test_06_distributed_botnet_password_spraying_e1_detected(self):
+        correlator = KillChainCorrelator(window_sec=300.0)
+        decisions = []
+        for idx, bot_ip in enumerate(("198.51.100.81", "198.51.100.82", "198.51.100.83")):
+            for j in range(2):
+                pw = _wazuh_payload(
+                    "5760", 5, "sshd: Authentication failed.", bot_ip, "ubuntu",
+                    f"Failed password for ubuntu from {bot_ip} port 610{idx}{j} ssh2",
+                    self.base_ts + timedelta(seconds=idx * 10 + j * 3),
+                )
+                decisions.append(correlator.evaluate_event(normalize_wazuh_alert(pw), pw))
+        last = decisions[-1]
+        self.assertEqual(last.route, "FAST_BLOCK")
+        self.assertTrue(last.should_block_ip)
+        self.assertIn("T1110.003", last.mitre_techniques)
+
+    def test_07_tool_query_nids_shap_and_agent_prompt(self):
+        self.assertIn("query_nids_shap_flows", TOOLS)
+        self.assertIn("query_nids_shap_flows", agent.ALLOWED_ARGS)
+        self.assertIn("query_nids_shap_flows", agent.SYSTEM_PROMPT)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_dir = os.environ.get("SOC_RUNS_DIR")
+            os.environ["SOC_RUNS_DIR"] = tmpdir
+            try:
+                mgr = WazuhWebhookManager(auto_block=True, test_mode=True, async_ai=False)
+                p = self._pick_attack_payload("DOS_SYN_Hping", src_ip="198.51.100.77", burst=3)
+                with patch("integrations.wazuh_listener.investigate", return_value={"model": "mock", "tool_calls": 0, "tools_used": [], "conclusion": {"verdict": "malicious_activity_likely", "severity": "high", "confidence": "high", "summary": "ok"}}), \
+                     patch("integrations.wazuh_listener.send_alert_email", return_value={"status": "skipped", "preview_path": "x"}):
+                    mgr.process_nids_alert(p)
+
+                res = query_nids_shap_flows(src_ip="198.51.100.77", limit=10)
+                self.assertEqual(res["status"], "ok")
+                self.assertEqual(res["data"]["total_matched_flows"], 1)
+                self.assertIn("TreeSHAP", res["data"]["note"])
+
+                bad = query_nids_shap_flows(src_ip="invalid-ip")
+                self.assertEqual(bad["status"], "error")
+
+                prompt = agent.build_user_prompt(normalize_nids_alert(p), [], must_conclude=False)
+                self.assertIn("NIDS & TREESHAP CONTEXT", prompt)
+                self.assertIn("query_nids_shap_flows", prompt)
+
+                payload_ui = cockpit_app.build_real_cockpit_payload()
+                self.assertEqual(payload_ui["stats"]["nids_alerts_count"], 1)
+                nids_incs = [i for i in payload_ui["incidents"] if i.get("sourceTag") == "NIDS • XGBOOST+SHAP"]
+                self.assertGreaterEqual(len(nids_incs), 1)
+                self.assertIsNotNone(nids_incs[0]["nidsShap"])
+            finally:
+                if orig_dir is None:
+                    os.environ.pop("SOC_RUNS_DIR", None)
+                else:
+                    os.environ["SOC_RUNS_DIR"] = orig_dir
+
+
+if __name__ == "__main__":
+    unittest.main()

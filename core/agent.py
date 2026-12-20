@@ -18,6 +18,7 @@ MAX_OUTPUT_CHARS = 900  # Giới hạn độ dài từng kết quả tool để 
 ALLOWED_ARGS = {
     "search_auth_logs": {"src_ip", "user", "lines"},
     "query_wazuh_history": {"src_ip", "user", "lines"},
+    "query_nids_shap_flows": {"src_ip", "limit"},
     "inspect_user_changes": set(),
     "check_ssh_config": set(),
     "inspect_active_processes": {"limit"},
@@ -49,6 +50,7 @@ RULES
 
 TOOLS
 - query_wazuh_history(src_ip: string or null, user: string or null, lines: integer 200-1000): queries Wazuh SIEM centralized telemetry & archives for historical authentication events, failures, and previous login attempts for the IP or user. (Also accessible as search_auth_logs).
+- query_nids_shap_flows(src_ip: string or null, limit: integer 1-100): queries SentinelXDR NIDS centralized store (XGBoost E2 + Exact TreeSHAP) for network-layer scan/DoS/MITM flows and top TreeSHAP feature contributions (raw margin, NOT probability %).
 - inspect_user_changes(): regular accounts, sudo group members, comparison with the approved baseline (config/baseline.json).
 - check_ssh_config(): key SSH server security settings (PermitRootLogin, PasswordAuthentication, MaxAuthTries, Port).
 - inspect_active_processes(limit: integer 5-20): top running processes and heuristic checks for reverse shells or cryptominers.
@@ -98,6 +100,28 @@ def build_user_prompt(alert, steps, must_conclude, max_steps=None, min_steps=Non
         if c.get("is_false_positive_protected"):
             parts.append("ANTI-LOCKOUT NOTE: The user belongs to config/baseline.json admins with human-like cadence and zero invalid-user probes. Only flag malicious if cross-verification reveals real abuse or tampering.")
 
+    has_nids_ctx = isinstance(alert.get("nids"), dict) or any(
+        "T1595" in str(m) for m in ((alert.get("correlation") or {}).get("mitre_techniques") or [])
+    )
+    if isinstance(alert.get("nids"), dict):
+        n = alert["nids"]
+        sh = n.get("shap_explanation") if isinstance(n.get("shap_explanation"), dict) else {}
+        top_feats = (sh.get("top_contributions") or [])[:5]
+        parts.append("\nNIDS & TREESHAP CONTEXT (XGBoost E2 + Exact TreeSHAP):")
+        parts.append(
+            f"- Label: {n.get('predicted_label')} | Category: {n.get('category')} | "
+            f"Confidence: {n.get('confidence')} | Burst Flows: {n.get('burst_flow_count', 1)}"
+        )
+        if sh.get("summary_vi"):
+            parts.append(f"- TreeSHAP Summary: {sh.get('summary_vi')}")
+        if top_feats:
+            feat_line = ", ".join(
+                f"{f.get('feature')}={f.get('raw_value')} ({float(f.get('shap_value', 0.0)):+.3f})"
+                for f in top_feats
+            )
+            parts.append(f"- Top-5 TreeSHAP Drivers (raw margin): {feat_line}")
+        parts.append("GUIDANCE: Exact TreeSHAP values are raw-margin contributions, NOT calibrated probability percentages or causal proof.")
+
     called_tools = []
     if steps:
         parts.append("\nINVESTIGATION LOOP SO FAR (ReAct Trace):")
@@ -111,17 +135,17 @@ def build_user_prompt(alert, steps, must_conclude, max_steps=None, min_steps=Non
 
     used = len(called_tools)
     canonical_called = {"query_wazuh_history" if t == "search_auth_logs" else t for t in called_tools}
-    remaining = [
-        t for t in (
-            "query_wazuh_history",
-            "inspect_user_changes",
-            "check_ssh_config",
-            "inspect_active_processes",
-            "inspect_network_connections",
-            "inspect_cron_persistence",
-        )
-        if t not in canonical_called
+    candidate_tools = [
+        "query_wazuh_history",
+        "inspect_user_changes",
+        "check_ssh_config",
+        "inspect_active_processes",
+        "inspect_network_connections",
+        "inspect_cron_persistence",
     ]
+    if has_nids_ctx:
+        candidate_tools.insert(1, "query_nids_shap_flows")
+    remaining = [t for t in candidate_tools if t not in canonical_called]
 
     parts.append(f"\nInvestigation progress: {used}/{eff_max} tool calls used. Remaining unchecked tools: {', '.join(remaining) if remaining else 'none'}.")
     if must_conclude or used >= eff_max:

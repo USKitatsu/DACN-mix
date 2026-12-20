@@ -59,6 +59,7 @@ except ImportError:
 BASE_DIR = Path(__file__).resolve().parent.parent
 RUNS_DIR = Path("runs")
 WAZUH_ALERTS_FILE = RUNS_DIR / "wazuh_alerts.jsonl"
+NIDS_ALERTS_FILE = RUNS_DIR / "nids_alerts.jsonl"
 STATE_FILE = RUNS_DIR / "monitor_state.json"
 
 DEFAULT_WEBHOOK_HOST = os.getenv("WEBHOOK_HOST", "192.168.56.1")
@@ -187,6 +188,108 @@ def validate_wazuh_payload_schema(payload: Any) -> Tuple[bool, str]:
             return False, f"Địa chỉ srcip không hợp lệ: '{srcip}'."
 
     return True, "Hợp lệ"
+
+
+def validate_nids_payload_schema(payload: Any) -> Tuple[bool, str]:
+    """Kiểm tra tính hợp lệ về cấu trúc của cảnh báo NIDS+TreeSHAP (/api/v1/nids-alert)."""
+    if not isinstance(payload, dict):
+        return False, "Payload phải là JSON object (dict)."
+
+    src_ip = payload.get("src_ip")
+    if not src_ip or not isinstance(src_ip, str) or not validate_ip_format(src_ip):
+        return False, f"Trường 'src_ip' không hợp lệ: '{src_ip}'."
+
+    label = payload.get("predicted_label")
+    if not label or not isinstance(label, str) or len(label.strip()) > 80:
+        return False, "Trường 'predicted_label' phải là chuỗi không rỗng (<= 80 ký tự)."
+
+    conf = payload.get("confidence")
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)) or not (0.0 <= float(conf) <= 1.0):
+        return False, "Trường 'confidence' phải là số trong đoạn [0.0, 1.0]."
+
+    shap_obj = payload.get("shap_explanation")
+    if not isinstance(shap_obj, dict) or not isinstance(shap_obj.get("top_contributions"), list):
+        return False, "Thiếu trường 'shap_explanation.top_contributions' (list)."
+
+    return True, "Hợp lệ"
+
+
+def normalize_nids_alert(raw_payload: dict) -> dict:
+    """Chuẩn hóa JSON từ cảm biến NIDS (XGBoost E2 + Exact TreeSHAP) sang lược đồ cảnh báo hợp nhất."""
+    src_ip = str(raw_payload.get("src_ip") or "").strip()
+    dst_ip = str(raw_payload.get("dst_ip") or "192.168.56.101").strip()
+    src_port = int(raw_payload.get("src_port") or 0)
+    dst_port = int(raw_payload.get("dst_port") or 0)
+    proto = str(raw_payload.get("proto") or "tcp")
+    service = str(raw_payload.get("service") or "-")
+    pred_label = str(raw_payload.get("predicted_label") or "UNKNOWN_ATTACK").strip()
+    category = str(raw_payload.get("category") or "unknown").lower()
+    confidence = float(raw_payload.get("confidence") or 0.0)
+    burst_count = max(1, int(raw_payload.get("burst_flow_count") or 1))
+    mitre_id = list(raw_payload.get("mitre_id") or [])
+    mitre_tactic = list(raw_payload.get("mitre_tactic") or [])
+    severity_hint = str(raw_payload.get("severity_hint") or ("high" if category in ("dos", "mitm", "bruteforce") else "medium")).lower()
+    timestamp = str(raw_payload.get("timestamp") or datetime.now().isoformat())
+    shap_obj = raw_payload.get("shap_explanation") if isinstance(raw_payload.get("shap_explanation"), dict) else {}
+    shap_summary = str(shap_obj.get("summary_vi") or "")
+    timings = raw_payload.get("timings_ms") if isinstance(raw_payload.get("timings_ms"), dict) else {}
+
+    summary = f"[NIDS XGBoost+SHAP] {pred_label} (conf={confidence:.2%}, burst={burst_count}) từ {src_ip} -> {dst_ip}:{dst_port}"
+    rule_level = 10 if category in ("dos", "mitm", "bruteforce") else 6
+    sandboxed_log = f"<untrusted_tool_output>\n{shap_summary}\n</untrusted_tool_output>" if shap_summary else ""
+
+    return {
+        "source": "nids_xgboost_shap",
+        "rule": f"nids_{pred_label.lower()}",
+        "severity_hint": severity_hint,
+        "summary": summary,
+        "first_seen": timestamp,
+        "last_seen": timestamp,
+        "src_ip": src_ip,
+        "user": "network_flow",
+        "src_user": None,
+        "data": {"srcip": src_ip, "dstip": dst_ip, "dstport": dst_port, "proto": proto},
+        "nids": {
+            "id": raw_payload.get("id"),
+            "sensor": raw_payload.get("sensor", "SentinelXDR-NIDS-RT-IoT2022-E2"),
+            "dst_ip": dst_ip,
+            "src_port": src_port,
+            "dst_port": dst_port,
+            "proto": proto,
+            "service": service,
+            "predicted_label": pred_label,
+            "category": category,
+            "confidence": confidence,
+            "burst_flow_count": burst_count,
+            "mitre_id": mitre_id,
+            "mitre_tactic": mitre_tactic,
+            "timings_ms": timings,
+            "shap_explanation": shap_obj,
+        },
+        "wazuh": {
+            "rule_id": f"NIDS:{pred_label}",
+            "level": rule_level,
+            "description": summary,
+            "mitre_id": mitre_id,
+            "mitre_tactic": mitre_tactic,
+            "mitre_technique": [pred_label],
+            "agent_name": raw_payload.get("sensor", "nids-sensor"),
+            "agent_ip": dst_ip,
+            "full_log": shap_summary,
+            "sandboxed_log": sandboxed_log,
+            "srcuser": None,
+            "dstuser": "network_flow",
+            "command": None,
+            "data": {"srcip": src_ip, "dstip": dst_ip},
+        },
+        "details": {
+            "src_ip": src_ip,
+            "user": "network_flow",
+            "rule_id": f"NIDS:{pred_label}",
+            "wazuh_level": rule_level,
+            "full_log": shap_summary,
+        },
+    }
 
 
 def normalize_wazuh_alert(payload: dict) -> dict:
@@ -476,6 +579,7 @@ class WazuhWebhookManager:
         self.async_ai = async_ai
         self.ip_cooldown: Dict[str, float] = {}
         self.total_alerts_received = 0
+        self.total_nids_alerts_received = 0
         self.total_blocks_executed = 0
         self.total_emails_sent = 0
         self.total_false_positives_prevented = 0
@@ -519,6 +623,7 @@ class WazuhWebhookManager:
                 with open(state_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self.total_alerts_received = data.get("total_alerts_handled", 0)
+                    self.total_nids_alerts_received = data.get("total_nids_alerts_handled", 0)
                     self.total_blocks_executed = data.get("total_blocks_executed", 0)
                     self.total_emails_sent = data.get("total_emails_sent", 0)
                     self.total_false_positives_prevented = data.get("total_false_positives_prevented", 0)
@@ -541,6 +646,7 @@ class WazuhWebhookManager:
                 "queue_size": self.alert_queue.qsize(),
                 "ai_queue_size": self.ai_queue.qsize(),
                 "total_alerts_handled": self.total_alerts_received,
+                "total_nids_alerts_handled": self.total_nids_alerts_received,
                 "total_blocks_executed": self.total_blocks_executed,
                 "total_emails_sent": self.total_emails_sent,
                 "total_false_positives_prevented": self.total_false_positives_prevented,
@@ -610,10 +716,26 @@ class WazuhWebhookManager:
         except Exception as ex:
             print(f"[!] Lỗi ghi wazuh_alerts.jsonl: {ex}")
 
-    def enqueue_alert(self, raw_payload: dict) -> Tuple[bool, str, int]:
-        """Đưa alert mới vào hàng đợi FIFO để worker xử lý tuần tự."""
+    def append_nids_alert_to_history(self, alert: dict, raw_payload: dict):
+        """Lưu vết cảnh báo NIDS (XGBoost E2 + Exact TreeSHAP) vào runs/nids_alerts.jsonl."""
+        entry = {
+            "received_at": datetime.now().isoformat(),
+            "alert": alert,
+            "raw_nids": raw_payload,
+        }
         try:
-            self.alert_queue.put_nowait(raw_payload)
+            runs_dir = self._runs_dir()
+            runs_dir.mkdir(parents=True, exist_ok=True)
+            with open(runs_dir / "nids_alerts.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception as ex:
+            print(f"[!] Lỗi ghi nids_alerts.jsonl: {ex}")
+
+    def enqueue_alert(self, raw_payload: dict, source: str = "wazuh") -> Tuple[bool, str, int]:
+        """Đưa alert mới (Wazuh hoặc NIDS) vào hàng đợi FIFO để worker xử lý tuần tự."""
+        item = raw_payload if source == "wazuh" else {"_queue_source": source, "payload": raw_payload}
+        try:
+            self.alert_queue.put_nowait(item)
             q_size = self.alert_queue.qsize()
             return True, "Alert queued successfully", q_size
         except queue.Full:
@@ -637,7 +759,10 @@ class WazuhWebhookManager:
                 continue
 
             try:
-                self.process_wazuh_alert(raw_payload)
+                if isinstance(raw_payload, dict) and raw_payload.get("_queue_source") == "nids":
+                    self.process_nids_alert(raw_payload.get("payload") or {})
+                else:
+                    self.process_wazuh_alert(raw_payload)
             except Exception as ex:
                 print(f"[!] Lỗi trong worker xử lý alert: {ex}")
             finally:
@@ -1053,6 +1178,84 @@ class WazuhWebhookManager:
             "response": response_info,
         }
 
+    def process_nids_alert(self, raw_payload: dict) -> dict:
+        """Xử lý cảnh báo tầng mạng NIDS (XGBoost E2 + Exact TreeSHAP) qua bộ tương quan xuyên tầng."""
+        if self._is_duplicate_alert(raw_payload):
+            return {"status": "skipped", "reason": "duplicate nids alert id"}
+
+        alert = normalize_nids_alert(raw_payload)
+        self.append_nids_alert_to_history(alert, raw_payload)
+        self.total_nids_alerts_received += 1
+
+        src_ip = alert.get("src_ip")
+        nids_ctx = alert.get("nids", {})
+        print("\n" + "=" * 75)
+        print(f"🌐 [NIDS XGBoost+SHAP TẦNG 0] {nids_ctx.get('predicted_label')} | Conf: {float(nids_ctx.get('confidence', 0)):.2%} | Burst: {nids_ctx.get('burst_flow_count', 1)}")
+        print(f"   IP Nguồn: {src_ip} -> {nids_ctx.get('dst_ip')}:{nids_ctx.get('dst_port')} ({nids_ctx.get('proto')})")
+        print(f"   SHAP: {nids_ctx.get('shap_explanation', {}).get('summary_vi', '')}")
+        print("=" * 75)
+
+        corr = self.correlator.evaluate_event(alert, raw_payload)
+        corr_ip = corr.correlated_ip or src_ip
+        alert["correlation"] = corr.to_dict()
+
+        active_blocks = load_active_blocks()
+        is_already_blocked = bool(corr_ip and corr_ip in active_blocks)
+        if is_already_blocked and corr.route != "MULTISTEP_CONTAINMENT":
+            print(f"  [ALREADY BLOCKED] IP {corr_ip} hiện đang bị cách ly trên UFW. Ghi nhận NIDS nhưng không chặn lặp.")
+            self._save_state()
+            return {"status": "skipped", "reason": f"IP {corr_ip} already blocked", "alert": alert, "correlation": corr.to_dict(), "response": {"action": "none", "status": "already_blocked"}}
+
+        self.total_alerts_received += 1
+
+        if corr.route in ("TELEMETRY_ONLY", "FAST_BENIGN"):
+            print(f"📊 [{corr.route}] {corr.reason}")
+            self._save_state()
+            return {
+                "status": "telemetry_logged" if corr.route == "TELEMETRY_ONLY" else "benign_fast",
+                "reason": corr.reason,
+                "alert": alert,
+                "correlation": corr.to_dict(),
+                "response": {"action": "none", "status": "none"},
+            }
+
+        response_info = {"action": "none", "status": "none"}
+        if corr.route in ("FAST_BLOCK", "MULTISTEP_CONTAINMENT"):
+            if corr.route == "MULTISTEP_CONTAINMENT":
+                self.total_multistep_detected += 1
+            response_info = self._execute_containment(
+                corr_ip, alert, corr, source_label="Cross-Layer NIDS+SIEM Correlator (Tầng 0/1)"
+            )
+
+        ai_mode = "post_containment" if corr.route in ("FAST_BLOCK", "MULTISTEP_CONTAINMENT") else "gray_zone_review"
+        ai_job = {
+            "mode": ai_mode,
+            "alert": alert,
+            "correlation": corr.to_dict(),
+            "response_info": response_info,
+        }
+        with self._lock:
+            self._ai_job_seq += 1
+            ai_job["seq"] = self._ai_job_seq
+            if corr_ip:
+                self._latest_ai_seq_by_ip[corr_ip] = self._ai_job_seq
+
+        if self.async_ai and self.running:
+            try:
+                self.ai_queue.put_nowait(ai_job)
+            except queue.Full:
+                print("⚠️ [AI QUEUE FULL] Hàng đợi AI Tầng 2 đầy, bỏ qua báo cáo LLM cho sự kiện NIDS này.")
+        else:
+            self._execute_ai_job(ai_job)
+
+        self._save_state()
+        return {
+            "status": "success",
+            "alert": alert,
+            "correlation": corr.to_dict(),
+            "response": response_info,
+        }
+
 
 # Global Manager Instance
 _manager_instance: Optional[WazuhWebhookManager] = None
@@ -1132,6 +1335,7 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
                 "queue_size": manager.alert_queue.qsize(),
                 "ai_queue_size": manager.ai_queue.qsize(),
                 "total_alerts_handled": manager.total_alerts_received,
+                "total_nids_alerts_handled": manager.total_nids_alerts_received,
                 "total_blocks_executed": manager.total_blocks_executed,
                 "total_false_positives_prevented": manager.total_false_positives_prevented,
                 "total_multistep_detected": manager.total_multistep_detected,
@@ -1164,7 +1368,7 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
             return
 
         parsed_path = self.path.split("?")[0]
-        if parsed_path not in ("/api/v1/wazuh-alert", "/api/v1/simulate", "/webhook"):
+        if parsed_path not in ("/api/v1/wazuh-alert", "/api/v1/nids-alert", "/api/v1/simulate", "/webhook"):
             self._send_json_response(404, {"error": "Unknown endpoint", "path": self.path})
             return
 
@@ -1193,15 +1397,19 @@ class WazuhWebhookHandler(BaseHTTPRequestHandler):
             self._send_json_response(400, {"error": f"Invalid JSON payload: {ex}"})
             return
 
-        # 4. Kiểm định Schema của Wazuh Alert Payload
-        valid, schema_msg = validate_wazuh_payload_schema(payload)
+        # 4. Kiểm định Schema theo nguồn cảnh báo (Wazuh SIEM hoặc NIDS+TreeSHAP)
+        is_nids_route = parsed_path == "/api/v1/nids-alert"
+        if is_nids_route:
+            valid, schema_msg = validate_nids_payload_schema(payload)
+        else:
+            valid, schema_msg = validate_wazuh_payload_schema(payload)
         if not valid:
             self._send_json_response(422, {"error": f"Unprocessable Entity (Schema Validation Failed): {schema_msg}"})
             return
 
         # 5. Đưa vào Hàng đợi FIFO và phản hồi HTTP 200 NGAY LẬP TỨC (<5ms)
         manager = self._get_manager()
-        ok, msg, qsize = manager.enqueue_alert(payload)
+        ok, msg, qsize = manager.enqueue_alert(payload, source="nids" if is_nids_route else "wazuh")
 
         if ok:
             self._send_json_response(200, {
@@ -1302,6 +1510,7 @@ class WazuhWebhookServer:
         print(f"🛡️  AI SOC WAZUH WEBHOOK RECEIVER ĐANG HOẠT ĐỘNG (EVENT-DRIVEN)")
         print(f"   Địa chỉ lắng nghe: {scheme}://{self.host}:{self.port}")
         print(f"   Endpoint tiếp nhận: POST {scheme}://{self.host}:{self.port}/api/v1/wazuh-alert")
+        print(f"   Endpoint NIDS+SHAP: POST {scheme}://{self.host}:{self.port}/api/v1/nids-alert")
         print(f"   Kiểm tra sức khỏe:   GET  {scheme}://{self.host}:{self.port}/api/v1/health")
         print(f"   Kênh truyền tải:     {'HTTPS TLSv1.2+ (Cert Verified)' if self.tls_enabled else 'HTTP (Khuyến nghị bật --tls / WEBHOOK_TLS_ENABLED=true)'}")
         print(f"   Bảo mật Webhook:     {'Token Fail-Closed (X-SOC-Token / Bearer)' if effective_tok else '⚠️ CHƯA CÓ TOKEN — mọi POST/alerts đều bị 401!'}")

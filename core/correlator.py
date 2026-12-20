@@ -173,6 +173,12 @@ class IpCorrelationState:
     stage_history: List[Dict[str, Any]] = field(default_factory=list)
     kill_chain_stage: int = 0  # 0=Normal, 1=CredentialAccess, 2=CompromisedLogin, 3=PrivEsc/Persistence
     deferred_review_count: int = 0
+    # Cross-layer NIDS (XGBoost E2 + Exact TreeSHAP) state
+    nids_recon_count: int = 0
+    nids_dos_count: int = 0
+    nids_attack_labels: Set[str] = field(default_factory=set)
+    nids_last_shap_summary: Optional[str] = None
+    nids_last_seen: Optional[float] = None
 
     def prune(self, now_ts: float, window_sec: float = 300.0):
         cutoff = now_ts - window_sec
@@ -183,6 +189,12 @@ class IpCorrelationState:
             self.compromised_user = None
             self.compromised_at = None
             self.kill_chain_stage = 0
+        if self.nids_last_seen and self.nids_last_seen < (now_ts - window_sec * 2):
+            self.nids_recon_count = 0
+            self.nids_dos_count = 0
+            self.nids_attack_labels.clear()
+            self.nids_last_shap_summary = None
+            self.nids_last_seen = None
 
 
 @dataclass
@@ -216,6 +228,8 @@ class KillChainCorrelator:
         self._lock = threading.Lock()
         self._ip_states: Dict[str, IpCorrelationState] = {}
         self._user_to_ip: Dict[str, Dict[str, Any]] = {}
+        # Theo dõi rải mật khẩu phân tán liên-IP (Cross-IP Botnet Password Spraying): target_user -> [(ts, src_ip, count)]
+        self._target_user_ip_fails: Dict[str, List[Tuple[float, str, int]]] = {}
         self._state_db: Optional[str] = str(state_db) if state_db else None
         self._dirty_ip: Optional[str] = None
         self._dirty_user: Optional[str] = None
@@ -254,6 +268,11 @@ class KillChainCorrelator:
                         stage_history=list(raw.get("stage_history") or []),
                         kill_chain_stage=int(raw.get("kill_chain_stage") or 0),
                         deferred_review_count=int(raw.get("deferred_review_count") or 0),
+                        nids_recon_count=int(raw.get("nids_recon_count") or 0),
+                        nids_dos_count=int(raw.get("nids_dos_count") or 0),
+                        nids_attack_labels=set(raw.get("nids_attack_labels") or []),
+                        nids_last_shap_summary=raw.get("nids_last_shap_summary"),
+                        nids_last_seen=raw.get("nids_last_seen"),
                     )
                     self._ip_states[src_ip] = st
                 except Exception:
@@ -275,6 +294,7 @@ class KillChainCorrelator:
                 payload = asdict(st)
                 payload["users_attempted"] = sorted(st.users_attempted)
                 payload["trusted_login_users"] = sorted(st.trusted_login_users)
+                payload["nids_attack_labels"] = sorted(st.nids_attack_labels)
                 conn.execute(
                     "INSERT OR REPLACE INTO ip_states (src_ip, state_json, updated_at) VALUES (?, ?, ?)",
                     (st.src_ip, json.dumps(payload, ensure_ascii=False), time.time()),
@@ -291,6 +311,7 @@ class KillChainCorrelator:
         with self._lock:
             self._ip_states.clear()
             self._user_to_ip.clear()
+            self._target_user_ip_fails.clear()
             if self._state_db and os.path.exists(self._state_db):
                 with closing(sqlite3.connect(self._state_db, timeout=5.0)) as conn:
                     conn.execute("DELETE FROM ip_states")
@@ -326,6 +347,9 @@ class KillChainCorrelator:
 
         if ADVERSARIAL_PAYLOAD_RE.search(full_log or ""):
             return False, "Phát hiện chuỗi payload đối kháng/injection trong log"
+
+        if ip_state.nids_recon_count > 0 or len(ip_state.nids_attack_labels) > 0:
+            return False, f"IP nguồn đã kích hoạt trinh sát/tấn công tầng mạng NIDS ({sorted(ip_state.nids_attack_labels)})"
 
         if ip_state.invalid_user_count > 0 or rule_id == "5710" or "invalid user" in (full_log or "").lower():
             return False, "Phát hiện rà quét tài khoản không tồn tại (Invalid User)"
@@ -417,6 +441,133 @@ class KillChainCorrelator:
                 self._dirty_ip = resolved_ip
 
             # -----------------------------------------------------------------
+            # NHÁNH 0: SỰ KIỆN TẦNG MẠNG NIDS (XGBoost E2 + Exact TreeSHAP)
+            # -----------------------------------------------------------------
+            if alert.get("source") == "nids_xgboost_shap" or isinstance(alert.get("nids"), dict):
+                nids_ctx = alert.get("nids") if isinstance(alert.get("nids"), dict) else {}
+                pred_label = str(nids_ctx.get("predicted_label") or "UNKNOWN_ATTACK")
+                category = str(nids_ctx.get("category") or "unknown").lower()
+                confidence = float(nids_ctx.get("confidence") or 0.0)
+                burst_flows = max(1, int(nids_ctx.get("burst_flow_count") or 1))
+                mitre_ids = list(nids_ctx.get("mitre_id") or [])
+                shap_obj = nids_ctx.get("shap_explanation") if isinstance(nids_ctx.get("shap_explanation"), dict) else {}
+                shap_summary = str(shap_obj.get("summary_vi") or "")
+
+                if ip_state is not None:
+                    ip_state.nids_attack_labels.add(pred_label)
+                    ip_state.nids_last_shap_summary = shap_summary
+                    ip_state.nids_last_seen = now_ts
+                    detail_txt = f"NIDS {pred_label} (conf={confidence:.2%}, burst={burst_flows})"
+                    if shap_summary:
+                        detail_txt += f" | {shap_summary[:140]}"
+                    ip_state.stage_history.append({
+                        "ts": now_ts,
+                        "stage": "Stage 0: Network Layer (XGBoost+TreeSHAP)",
+                        "detail": detail_txt,
+                    })
+
+                if category == "recon":
+                    if ip_state is not None:
+                        ip_state.nids_recon_count += burst_flows
+                    recon_total = ip_state.nids_recon_count if ip_state is not None else burst_flows
+                    label_count = len(ip_state.nids_attack_labels) if ip_state is not None else 1
+                    timeline = [s["detail"] for s in (ip_state.stage_history[-6:] if ip_state else [])]
+                    if recon_total >= 10:
+                        return CorrelationDecision(
+                            route="FAST_BLOCK",
+                            verdict_hint="malicious_activity_likely",
+                            severity="high",
+                            confidence="high",
+                            should_block_ip=bool(resolved_ip),
+                            recommended_actions=[f"Chặn ngay IP quét cổng cường độ cao {resolved_ip} trên UFW"] if resolved_ip else [],
+                            kill_chain_stage=0,
+                            correlated_ip=resolved_ip,
+                            compromised_user=None,
+                            mitre_techniques=mitre_ids or ["T1595.002"],
+                            reason=f"NIDS RECON FLOOD: IP {resolved_ip} thực hiện quét mạng cường độ cao ({recon_total} luồng {sorted(ip_state.nids_attack_labels) if ip_state else [pred_label]}).",
+                            timeline_summary=timeline,
+                        )
+                    if recon_total >= 2 or label_count >= 2:
+                        return CorrelationDecision(
+                            route="DEFER_TO_LLM",
+                            verdict_hint="suspicious_needs_more_data",
+                            severity="medium",
+                            confidence="high" if confidence >= 0.9 else "medium",
+                            should_block_ip=False,
+                            recommended_actions=[f"Giám sát chặt IP {resolved_ip} và điều tra luồng NIDS+TreeSHAP (hủy miễn trừ Anti-Lockout nếu có dò SSH)"],
+                            kill_chain_stage=0,
+                            correlated_ip=resolved_ip,
+                            compromised_user=None,
+                            mitre_techniques=mitre_ids or ["T1595.002"],
+                            reason=f"NIDS STAGE 0 RECON: Phát hiện trinh sát lặp lại ({recon_total} luồng, nhãn={pred_label}, conf={confidence:.2%}) từ {resolved_ip}.",
+                            timeline_summary=timeline,
+                        )
+                    return CorrelationDecision(
+                        route="TELEMETRY_ONLY",
+                        verdict_hint="suspicious_needs_more_data",
+                        severity="medium",
+                        confidence="high" if confidence >= 0.9 else "medium",
+                        should_block_ip=False,
+                        recommended_actions=[],
+                        kill_chain_stage=0,
+                        correlated_ip=resolved_ip,
+                        compromised_user=None,
+                        mitre_techniques=mitre_ids or ["T1595.002"],
+                        reason=f"NIDS STAGE 0: Ghi nhận trinh sát mạng {pred_label} (conf={confidence:.2%}) từ {resolved_ip}; đã đánh dấu hủy miễn trừ Anti-Lockout.",
+                        timeline_summary=timeline,
+                    )
+
+                if category in ("dos", "mitm", "bruteforce"):
+                    if ip_state is not None:
+                        ip_state.nids_dos_count += burst_flows
+                        ip_state.kill_chain_stage = max(ip_state.kill_chain_stage, 1)
+                    timeline = [s["detail"] for s in (ip_state.stage_history[-6:] if ip_state else [])]
+                    if confidence >= 0.85 and (burst_flows >= 2 or confidence >= 0.95):
+                        return CorrelationDecision(
+                            route="FAST_BLOCK",
+                            verdict_hint="malicious_activity_likely",
+                            severity="high",
+                            confidence="high",
+                            should_block_ip=bool(resolved_ip),
+                            recommended_actions=[f"Chặn ngay IP tấn công tầng mạng {resolved_ip} trên UFW ({pred_label})"] if resolved_ip else [],
+                            kill_chain_stage=1,
+                            correlated_ip=resolved_ip,
+                            compromised_user=None,
+                            mitre_techniques=mitre_ids or ["T1498"],
+                            reason=f"NIDS XGBoost+TreeSHAP: Phát hiện tấn công tầng mạng {pred_label} (conf={confidence:.2%}, burst={burst_flows}) từ {resolved_ip}.",
+                            timeline_summary=timeline,
+                        )
+                    return CorrelationDecision(
+                        route="DEFER_TO_LLM",
+                        verdict_hint="suspicious_needs_more_data",
+                        severity="medium",
+                        confidence="medium",
+                        should_block_ip=False,
+                        recommended_actions=[f"Xác minh thêm bằng chứng luồng mạng NIDS từ {resolved_ip}"],
+                        kill_chain_stage=1,
+                        correlated_ip=resolved_ip,
+                        compromised_user=None,
+                        mitre_techniques=mitre_ids or ["T1498"],
+                        reason=f"NIDS XGBoost+TreeSHAP: Cảnh báo khả nghi {pred_label} (conf={confidence:.2%}) cần AI đối chiếu thêm.",
+                        timeline_summary=timeline,
+                    )
+
+                return CorrelationDecision(
+                    route="DEFER_TO_LLM",
+                    verdict_hint="suspicious_needs_more_data",
+                    severity=alert.get("severity_hint", "medium"),
+                    confidence="medium",
+                    should_block_ip=False,
+                    recommended_actions=["Điều tra chéo cảnh báo NIDS trong hàng đợi AI Tầng 2"],
+                    kill_chain_stage=ip_state.kill_chain_stage if ip_state else 0,
+                    correlated_ip=resolved_ip,
+                    compromised_user=None,
+                    mitre_techniques=mitre_ids,
+                    reason=f"NIDS phát hiện bất thường {pred_label} (conf={confidence:.2%}) từ {resolved_ip}.",
+                    timeline_summary=[s["detail"] for s in (ip_state.stage_history[-6:] if ip_state else [])],
+                )
+
+            # -----------------------------------------------------------------
             # NHÁNH 1: SỰ KIỆN THẤT BẠI ĐĂNG NHẬP SSH (5710, 5712, 5716, 5760, 5763)
             # -----------------------------------------------------------------
             if rule_id in AUTH_FAIL_RULES:
@@ -435,6 +586,63 @@ class KillChainCorrelator:
                         "stage": "Stage 1: Credential Access",
                         "detail": f"Rule {rule_id}: Failed auth for '{target_user}' (+{inc_count})"
                     })
+
+                # Kiểm tra Botnet rải mật khẩu phân tán liên-IP (Cross-IP Password Spraying — E1)
+                if resolved_ip and target_user and target_user != "unknown":
+                    cutoff_spray = now_ts - self.window_sec
+                    user_entries = [
+                        entry for entry in self._target_user_ip_fails.get(target_user, [])
+                        if entry[0] >= cutoff_spray
+                    ]
+                    user_entries.append((now_ts, resolved_ip, inc_count))
+                    self._target_user_ip_fails[target_user] = user_entries
+                    distinct_ips = sorted({u_ip for _, u_ip, _ in user_entries if not is_protected_ip(u_ip)[0]})
+                    total_user_fails = sum(u_cnt for _, _, u_cnt in user_entries)
+                    if len(distinct_ips) >= 3 and total_user_fails >= 6:
+                        return CorrelationDecision(
+                            route="FAST_BLOCK",
+                            verdict_hint="malicious_activity_likely",
+                            severity="high",
+                            confidence="high",
+                            should_block_ip=bool(resolved_ip),
+                            recommended_actions=[
+                                f"Chặn ngay IP nguồn spray {resolved_ip} và rà soát cụm IP botnet: {', '.join(distinct_ips)}"
+                            ],
+                            kill_chain_stage=1,
+                            correlated_ip=resolved_ip,
+                            compromised_user=None,
+                            mitre_techniques=["T1110.003"],
+                            reason=(
+                                f"CROSS-IP BOTNET PASSWORD SPRAYING: Phát hiện {len(distinct_ips)} IP khác nhau "
+                                f"({', '.join(distinct_ips)}) cùng thử sai {total_user_fails} lần vào tài khoản "
+                                f"'{target_user}' trong {int(self.window_sec)}s."
+                            ),
+                            timeline_summary=[s["detail"] for s in (ip_state.stage_history[-6:] if ip_state else [])],
+                        )
+
+                # Kết hợp xuyên tầng: Đã có trinh sát mạng NIDS trước đó + >=3 lần sai SSH -> Leo thang ngay!
+                has_nids_recon = bool(ip_state is not None and ip_state.nids_recon_count > 0)
+                if has_nids_recon and ip_state is not None and ip_state.failed_count_total >= 3:
+                    return CorrelationDecision(
+                        route="MULTISTEP_CONTAINMENT",
+                        verdict_hint="malicious_activity_likely",
+                        severity="critical",
+                        confidence="high",
+                        should_block_ip=bool(resolved_ip),
+                        recommended_actions=[
+                            f"Chặn ngay IP {resolved_ip} (chuỗi xuyên tầng: Trinh sát NIDS -> Dò mật khẩu SSH)"
+                        ] if resolved_ip else [],
+                        kill_chain_stage=1,
+                        correlated_ip=resolved_ip,
+                        compromised_user=None,
+                        mitre_techniques=["T1595.002", "T1110"],
+                        reason=(
+                            f"CROSS-LAYER KILL-CHAIN (STAGE 0 -> STAGE 1): IP {resolved_ip} đã quét mạng NIDS "
+                            f"({sorted(ip_state.nids_attack_labels)}) sau đó thử sai SSH {ip_state.failed_count_total} lần "
+                            f"vào '{target_user}' (đã hủy miễn trừ Anti-Lockout)."
+                        ),
+                        timeline_summary=[s["detail"] for s in ip_state.stage_history[-6:]],
+                    )
 
                 # Nếu có payload injection hoặc rải nhiều user ngay từ log -> Chặn nhanh
                 has_adv = bool(ADVERSARIAL_PAYLOAD_RE.search(full_log or ""))
@@ -576,7 +784,7 @@ class KillChainCorrelator:
                             kill_chain_stage=2,
                             correlated_ip=resolved_ip,
                             compromised_user=target_user,
-                            mitre_techniques=["T1110", "T1078"],
+                            mitre_techniques=(["T1595.002", "T1110", "T1078"] if ip_state.nids_recon_count > 0 else ["T1110", "T1078"]),
                             reason=(
                                 f"KILL-CHAIN STAGE 2 (XÂM NHẬP THÀNH CÔNG): IP {resolved_ip} đã thử sai {prior_fails} lần "
                                 f"sau đó ĐĂNG NHẬP THÀNH CÔNG vào '{target_user}'! (Tấn công dò mật khẩu đã xuyên thủng lớp SSH)"
@@ -689,6 +897,7 @@ class KillChainCorrelator:
                     and target_user in baseline_sudoers
                     and ip_state is not None
                     and ip_state.trusted_ssh_key_login
+                    and ip_state.nids_recon_count == 0
                     and ip_state.invalid_user_count == 0
                     and len(ip_state.users_attempted) <= 1
                     and is_protected_src
@@ -724,6 +933,8 @@ class KillChainCorrelator:
                         ip_state.kill_chain_stage = 3
                     stage_num = 3 if (prior_compromise or prior_fails >= 2) else 2
                     mitres = ["T1110", "T1078", "T1548.003"] if stage_num == 3 else ["T1548.003"]
+                    if ip_state is not None and ip_state.nids_recon_count > 0 and "T1595.002" not in mitres:
+                        mitres.insert(0, "T1595.002")
                     if sensitive_fim or is_user_backdoor:
                         mitres.append("T1053.003" if "cron" in full_log.lower() else "T1565.001")
 

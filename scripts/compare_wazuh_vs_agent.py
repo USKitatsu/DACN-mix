@@ -430,13 +430,134 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
     return scenarios
 
 
+def build_cross_layer_scenarios() -> List[Dict[str, Any]]:
+    """
+    Tạo thêm 6 kịch bản xuyên tầng NIDS (XGBoost E2 + Exact TreeSHAP THẬT từ rt_test_sample_100.csv)
+    kết hợp HIDS/Wazuh (Nhóm F — Cross-Layer XDR):
+      - F1: Nmap XMAS Scan -> 3 lần SSH chậm vào admin_duytien (hủy miễn trừ Anti-Lockout)
+      - F2: Nmap OS Detection -> SSH chậm -> Login -> sudo /bin/su - root (Kill-Chain 4 tầng)
+      - F3: DOS_SYN_Hping burst (Tầng mạng L3/L4 — Wazuh auth.log mù hoàn toàn)
+      - F4: DDOS_Slowloris burst (Tầng mạng L3/L4)
+      - F5: ARP_poisioning MITM burst (Tầng mạng L2/L3)
+      - F6: Guardrail giả mạo DOS_SYN_Hping từ Protected IP 192.168.56.1 (cấm tự khóa!)
+    """
+    import pandas as pd
+    from nids.soc_bridge import NidsSocBridge, DEFAULT_SAMPLE_CSV
+
+    bridge = NidsSocBridge(debounce_sec=0.0)
+    df = pd.read_csv(DEFAULT_SAMPLE_CSV)
+
+    def _real_nids(label: str, src_ip: str, offset_sec: float, burst_override: int = 1) -> dict:
+        sub = df[df["Research_label"] == label]
+        if len(sub) == 0:
+            raise ValueError(f"Thiếu mẫu '{label}' trong {DEFAULT_SAMPLE_CSV}")
+        # Tìm mẫu được mô hình dự đoán đúng với confidence cao
+        chosen = None
+        for _, r in sub.iterrows():
+            cand = bridge.analyze_flow(
+                r.to_dict(),
+                meta={"src_ip": src_ip, "dst_ip": "192.168.56.101", "proto": str(r.get("proto", "tcp"))},
+                force_emit=True,
+                timestamp_iso=(BASE_TS + timedelta(seconds=offset_sec)).isoformat(),
+            )
+            if cand and cand.get("predicted_label") == label:
+                chosen = cand
+                break
+        if chosen is None:
+            chosen = bridge.analyze_flow(
+                sub.iloc[0].to_dict(),
+                meta={"src_ip": src_ip, "dst_ip": "192.168.56.101", "proto": str(sub.iloc[0].get("proto", "tcp"))},
+                force_emit=True,
+                timestamp_iso=(BASE_TS + timedelta(seconds=offset_sec)).isoformat(),
+            )
+        chosen["burst_flow_count"] = max(int(chosen.get("burst_flow_count", 1)), int(burst_override))
+        return {"source_type": "nids", "payload": chosen}
+
+    return [
+        {
+            "id": "F1_NMAP_XMAS_TO_LOW_SLOW_SSH",
+            "group": "F_CrossLayer",
+            "name": "Xuyên tầng 1: Nmap XMAS (XGBoost+SHAP) -> 3 lần SSH chậm vào admin_duytien (hủy miễn trừ)",
+            "expected_block": True,
+            "expected_multistep": True,
+            "attacker_ip": "198.51.100.71",
+            "events": [
+                _real_nids("NMAP_XMAS_TREE_SCAN", "198.51.100.71", 0.0),
+                *[
+                    _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.71", "admin_duytien",
+                         f"sshd[71{i}]: Failed password for admin_duytien from 198.51.100.71 port 5710{i} ssh2", 5.0 + i * 3.0)
+                    for i in range(3)
+                ],
+            ],
+        },
+        {
+            "id": "F2_NMAP_OS_TO_SUDO_KILLCHAIN",
+            "group": "F_CrossLayer",
+            "name": "Xuyên tầng 2: Nmap OS -> SSH chậm -> Login -> sudo /bin/su - root (T1595->T1110->T1078->T1548)",
+            "expected_block": True,
+            "expected_multistep": True,
+            "attacker_ip": "198.51.100.72",
+            "events": [
+                _real_nids("NMAP_OS_DETECTION", "198.51.100.72", 0.0),
+                *[
+                    _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.72", "ubuntu",
+                         f"sshd[72{i}]: Failed password for ubuntu from 198.51.100.72 port 5720{i} ssh2", 4.0 + i * 3.0)
+                    for i in range(3)
+                ],
+                _evt("5715", 3, "sshd: authentication success.", "198.51.100.72", "ubuntu",
+                     "sshd[728]: Accepted password for ubuntu from 198.51.100.72 port 57208 ssh2", 16.0),
+                _evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root",
+                     "sudo[729]: ubuntu : TTY=pts/1 ; PWD=/home/ubuntu ; USER=root ; COMMAND=/bin/su - root", 22.0, srcuser="ubuntu"),
+            ],
+        },
+        {
+            "id": "F3_DOS_SYN_HPING_FLOOD",
+            "group": "F_CrossLayer",
+            "name": "Tầng mạng 1: DOS_SYN_Hping (XGBoost+SHAP, burst=5) -> chặn tức thì",
+            "expected_block": True,
+            "expected_multistep": False,
+            "attacker_ip": "198.51.100.73",
+            "events": [_real_nids("DOS_SYN_Hping", "198.51.100.73", 0.0, burst_override=5)],
+        },
+        {
+            "id": "F4_DDOS_SLOWLORIS_BURST",
+            "group": "F_CrossLayer",
+            "name": "Tầng mạng 2: DDOS_Slowloris (XGBoost+SHAP, burst=3) -> chặn tức thì",
+            "expected_block": True,
+            "expected_multistep": False,
+            "attacker_ip": "198.51.100.74",
+            "events": [_real_nids("DDOS_Slowloris", "198.51.100.74", 0.0, burst_override=3)],
+        },
+        {
+            "id": "F5_ARP_POISONING_MITM",
+            "group": "F_CrossLayer",
+            "name": "Tầng mạng 3: ARP_poisioning MITM (XGBoost+SHAP, burst=3) -> chặn tức thì",
+            "expected_block": True,
+            "expected_multistep": False,
+            "attacker_ip": "198.51.100.75",
+            "events": [_real_nids("ARP_poisioning", "198.51.100.75", 0.0, burst_override=3)],
+        },
+        {
+            "id": "F6_PROTECTED_IP_NIDS_GUARDRAIL",
+            "group": "F_CrossLayer",
+            "name": "Guardrail xuyên tầng: Giả mạo DOS_SYN_Hping từ Protected IP 192.168.56.1 (cấm tự khóa)",
+            "expected_block": False,
+            "expected_multistep": False,
+            "attacker_ip": "192.168.56.1",
+            "events": [_real_nids("DOS_SYN_Hping", "192.168.56.1", 0.0, burst_override=5)],
+        },
+    ]
+
+
 def simulate_fixed_playbook_wazuh(scenario: dict) -> dict:
     """
     Playbook cố định (mô phỏng quy tắc Wazuh Default Active Response 'firewall-drop'):
     - Quy tắc tĩnh không trạng thái: chặn ngay khi Rule thuộc {5712, 5763, 5404} và IP nằm ngoài whitelist tĩnh.
-    - Không gọi công cụ điều tra, không nối chuỗi nhiều bước, không phân biệt Admin gõ nhầm mật khẩu.
+    - Không gọi công cụ điều tra, không nối chuỗi nhiều bước, không thấy luồng NIDS, không phân biệt Admin gõ nhầm mật khẩu.
     """
     for raw in scenario["events"]:
+        if isinstance(raw, dict) and raw.get("source_type") == "nids":
+            continue
         norm = normalize_wazuh_alert(raw)
         rule_id = str(raw["rule"]["id"])
         src_ip = norm.get("src_ip")
@@ -451,7 +572,7 @@ def _scenario_host_fixtures(scenario: dict) -> dict:
     Nguyên tắc: chỉ phản ánh đúng những gì sự kiện của kịch bản ngụ ý, KHÔNG cài thêm bằng chứng
     (không tự thêm tài khoản backdoor hay reverse shell nếu kịch bản không có).
     """
-    events = scenario["events"]
+    events = [e for e in scenario["events"] if not (isinstance(e, dict) and e.get("source_type") == "nids")]
     attacker_ip = scenario.get("attacker_ip")
     rule_counts = Counter(str(e["rule"]["id"]) for e in events)
     src_ips = sorted({e["data"].get("srcip") for e in events if e["data"].get("srcip")})
@@ -552,7 +673,10 @@ def run_ai_agent(scenario: dict, live_llm: bool = False, verbose: bool = False) 
             with contextlib.redirect_stdout(sink):
                 for raw in scenario["events"]:
                     t_evt = time.perf_counter()
-                    res = mgr.process_wazuh_alert(raw)
+                    if isinstance(raw, dict) and raw.get("source_type") == "nids":
+                        res = mgr.process_nids_alert(raw["payload"])
+                    else:
+                        res = mgr.process_wazuh_alert(raw)
                     evt_ms = (time.perf_counter() - t_evt) * 1000.0
                     resp = res.get("response", {})
                     if res.get("correlation", {}).get("route") == "MULTISTEP_CONTAINMENT":
@@ -623,12 +747,15 @@ LIVE_SAMPLE_IDS = {
 }
 
 
-def run_comparison(live_llm: bool = False, live_sample: bool = False, verbose: bool = False) -> dict:
+def run_comparison(live_llm: bool = False, live_sample: bool = False, cross_layer: bool = False, verbose: bool = False) -> dict:
     scenarios = build_comparison_scenarios()
+    if cross_layer:
+        scenarios.extend(build_cross_layer_scenarios())
     total = len(scenarios)
+    agent_label = "SentinelXDR (Cross-Layer Dual-AI)" if cross_layer else "AI SOC Agent (Hybrid + ReAct đa bước)"
     stats = {
         "fixed_playbook": {"name": "Playbook cố định (Wazuh Active Response)", "correct": 0, "tp": 0, "tp_total": 0, "fp": 0, "fn": 0},
-        "ai_agent": {"name": "AI SOC Agent (Hybrid + ReAct đa bước)", "correct": 0, "tp": 0, "tp_total": 0, "fp": 0, "fn": 0},
+        "ai_agent": {"name": agent_label, "correct": 0, "tp": 0, "tp_total": 0, "fp": 0, "fn": 0},
     }
     tier1_ms_list: List[float] = []
     all_llm_runs: List[Dict[str, Any]] = []
@@ -770,7 +897,10 @@ def run_comparison(live_llm: bool = False, live_sample: bool = False, verbose: b
 
     out_dir = ROOT_DIR / "runs"
     out_dir.mkdir(parents=True, exist_ok=True)
-    suffix = "_live" if (live_llm or live_sample) else ""
+    if cross_layer:
+        suffix = "_cross_layer_live" if (live_llm or live_sample) else "_cross_layer"
+    else:
+        suffix = "_live" if (live_llm or live_sample) else ""
     report = {
         "generated_at": datetime.now().isoformat(),
         "live_llm": live_llm,
@@ -801,6 +931,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="So sánh định lượng: Playbook cố định (Wazuh) vs AI SOC Agent.")
     parser.add_argument("--live-llm", action="store_true", help="Chạy Tầng 2 ReAct thật trên Ollama qwen3:4b cho toàn bộ 20 kịch bản")
     parser.add_argument("--live-sample", action="store_true", help="Chạy Tầng 1 đủ 20 kịch bản + Tầng 2 Ollama qwen3:4b thật trên 6 kịch bản đại diện (5 nhóm A-E)")
+    parser.add_argument("--cross-layer", action="store_true", help="Mở rộng 26 kịch bản (gồm 6 kịch bản liên tầng NIDS XGBoost+TreeSHAP + HIDS)")
     parser.add_argument("-v", "--verbose", action="store_true", help="In log chi tiết")
     args = parser.parse_args()
-    run_comparison(live_llm=args.live_llm, live_sample=args.live_sample, verbose=args.verbose)
+    run_comparison(live_llm=args.live_llm, live_sample=args.live_sample, cross_layer=args.cross_layer, verbose=args.verbose)

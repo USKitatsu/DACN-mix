@@ -1,0 +1,26 @@
+{
+  "class_names": [
+    "ARP_poisioning",
+    "Benign",
+    "DDOS_Slowloris",
+    "DOS_SYN_Hping",
+    "Metasploit_Brute_Force_SSH",
+    "NMAP_FIN_SCAN",
+    "NMAP_OS_DETECTION",
+    "NMAP_TCP_scan",
+    "NMAP_UDP_SCAN",
+    "NMAP_XMAS_TREE_SCAN"
+  ],
+  "label_to_int": {
+    "ARP_poisioning": 0,
+    "Benign": 1,
+    "DDOS_Slowloris": 2,
+    "DOS_SYN_Hping": 3,
+    "Metasploit_Brute_Force_SSH": 4,
+    "NMAP_FIN_SCAN": 5,
+    "NMAP_OS_DETECTION": 6,
+    "NMAP_TCP_scan": 7,
+    "NMAP_UDP_SCAN": 8,
+    "NMAP_XMAS_TREE_SCAN": 9
+  }
+}

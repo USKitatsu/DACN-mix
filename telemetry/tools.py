@@ -590,10 +590,72 @@ def terminate_user_sessions(username: str, src_ip: str = None):
         return _err(tool, ex)
 
 
+# ---------- Tool 7: Truy vấn luồng tấn công mạng NIDS & TreeSHAP (Zero-Trust) ----------
+def query_nids_shap_flows(src_ip=None, limit=20):
+    """
+    Truy vấn các cảnh báo luồng mạng từ cảm biến NIDS RT-IoT2022 E2 (XGBoost + Exact TreeSHAP)
+    lưu tập trung tại runs/nids_alerts.jsonl (Zero-Trust, không SSH vào thiết bị).
+    """
+    tool = "query_nids_shap_flows"
+    try:
+        if src_ip is not None:
+            ipaddress.ip_address(str(src_ip).strip())
+        limit = max(1, min(int(limit), 100))
+
+        nids_file = os.path.join(os.getenv("SOC_RUNS_DIR", "runs"), "nids_alerts.jsonl")
+        matched = []
+        dist = Counter()
+        if os.path.exists(nids_file):
+            with open(nids_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line_s = line.strip()
+                    if not line_s:
+                        continue
+                    try:
+                        item = json.loads(line_s)
+                        raw = item.get("raw_nids") or item
+                        alt = item.get("alert") or {}
+                        nids_ctx = alt.get("nids") or raw
+                        evt_ip = alt.get("src_ip") or raw.get("src_ip")
+                        if src_ip and evt_ip != str(src_ip).strip():
+                            continue
+                        label = str(nids_ctx.get("predicted_label") or raw.get("predicted_label") or "unknown")
+                        dist[label] += 1
+                        shap_obj = nids_ctx.get("shap_explanation") or raw.get("shap_explanation") or {}
+                        top_contribs = (shap_obj.get("top_contributions") or [])[:5]
+                        matched.append({
+                            "time": item.get("received_at") or raw.get("timestamp", ""),
+                            "src_ip": evt_ip,
+                            "dst_ip": raw.get("dst_ip") or nids_ctx.get("dst_ip"),
+                            "dst_port": nids_ctx.get("dst_port"),
+                            "proto": nids_ctx.get("proto"),
+                            "predicted_label": label,
+                            "confidence": nids_ctx.get("confidence"),
+                            "burst_flow_count": nids_ctx.get("burst_flow_count", 1),
+                            "shap_summary_vi": shap_obj.get("summary_vi", ""),
+                            "top_shap_features": top_contribs,
+                        })
+                    except Exception:
+                        continue
+
+        return _ok(tool, {
+            "source": "SentinelXDR NIDS Store (RT-IoT2022 E2 XGBoost + Exact TreeSHAP)",
+            "endpoint_queried": "None (Zero-Trust Centralized NIDS Store)",
+            "filter": {"src_ip": src_ip, "limit": limit},
+            "total_matched_flows": len(matched),
+            "attack_distribution": dict(dist),
+            "recent_flows": matched[-limit:],
+            "note": "TreeSHAP tính trên raw margin (không phải % xác suất hay quan hệ nhân quả).",
+        })
+    except Exception as ex:
+        return _err(tool, ex)
+
+
 # Danh mục các công cụ điều tra của Agent (Read-Only)
 INVESTIGATION_TOOLS = {
     "search_auth_logs": search_auth_logs,
     "query_wazuh_history": search_auth_logs,
+    "query_nids_shap_flows": query_nids_shap_flows,
     "inspect_user_changes": inspect_user_changes,
     "check_ssh_config": check_ssh_config,
     "inspect_active_processes": inspect_active_processes,

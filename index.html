@@ -267,6 +267,18 @@
         <p class="text-[11px] text-slate-200 mt-1 leading-snug line-clamp-3" id="ai-summary-text">--</p>
       </div>
 
+      <!-- TreeSHAP Explainability Panel (hiển thị khi sự cố có dữ liệu NIDS XGBoost E2 + Exact TreeSHAP) -->
+      <div class="hidden bg-cyan-950/20 border border-cyan-500/35 rounded-lg p-2 my-1 flex-shrink-0" id="nids-shap-panel">
+        <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
+          <div class="flex items-center gap-1.5 text-cyan-300 text-[10.5px] font-semibold font-mono whitespace-nowrap">
+            <span>GIẢI THÍCH ĐẶC TRƯNG NIDS • EXACT TREESHAP</span>
+            <span class="text-[9px] bg-cyan-500/20 text-cyan-200 px-1.5 py-0.2 rounded border border-cyan-500/40 badge-pill" id="shap-label-badge">--</span>
+          </div>
+          <span class="text-[9px] text-slate-400 font-mono" id="shap-note-text">Raw margin (không phải % xác suất)</span>
+        </div>
+        <div class="space-y-1" id="shap-bars-container"></div>
+      </div>
+
       <!-- 4 Key Metadata Chips -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-2 py-1 border-y border-soc-border/80 flex-shrink-0">
         <div>
@@ -539,7 +551,7 @@
 
       const metaP = document.createElement('p');
       metaP.className = "text-[10px] text-slate-400 mt-0.5 font-mono truncate";
-      metaP.textContent = `${inc.shortId} • ${inc.toolCalls > 0 ? inc.toolCalls + ' tools ReAct' : 'Wazuh Alert'}`;
+      metaP.textContent = `${inc.sourceTag ? inc.sourceTag + ' • ' : ''}${inc.shortId} • ${inc.toolCalls > 0 ? inc.toolCalls + ' tools ReAct' : (inc.nidsShap ? 'XGBoost+SHAP' : 'Wazuh Alert')}`;
 
       const subRow = document.createElement('div');
       subRow.className = "flex items-center gap-1.5 mt-0.5 text-[10px] font-mono text-slate-400 whitespace-nowrap";
@@ -578,7 +590,44 @@
     sevBadge.textContent = data.severity;
     sevBadge.className = `text-[10px] font-bold px-2 py-0.5 rounded border font-mono tracking-wider badge-pill ${data.severityClass}`;
     document.getElementById('detail-meta').textContent = data.meta;
-    document.getElementById('detail-source-badge').textContent = data.sourceLabel;
+    document.getElementById('detail-source-badge').textContent = data.sourceTag ? `${data.sourceTag} | ${data.sourceLabel}` : data.sourceLabel;
+
+    const shapPanel = document.getElementById('nids-shap-panel');
+    const shapBars = document.getElementById('shap-bars-container');
+    if (shapPanel && shapBars) {
+      if (data.nidsShap && Array.isArray(data.nidsShap.top_contributions) && data.nidsShap.top_contributions.length > 0) {
+        shapPanel.classList.remove('hidden');
+        document.getElementById('shap-label-badge').textContent = `${data.nidsShap.predicted_label} • ${(Number(data.nidsShap.confidence || 0) * 100).toFixed(1)}%`;
+        document.getElementById('shap-note-text').textContent = data.nidsShap.note || 'Raw margin (không phải % xác suất)';
+        shapBars.innerHTML = '';
+        const items = data.nidsShap.top_contributions.slice(0, 6);
+        const maxAbs = Math.max(0.001, ...items.map(it => Math.abs(Number(it.shap_value || 0))));
+        items.forEach(it => {
+          const val = Number(it.shap_value || 0);
+          const pct = Math.min(100, Math.round((Math.abs(val) / maxAbs) * 100));
+          const row = document.createElement('div');
+          row.className = 'grid grid-cols-12 items-center gap-2 text-[9.5px] font-mono';
+          const lbl = document.createElement('span');
+          lbl.className = 'col-span-4 text-slate-300 truncate';
+          lbl.title = `${it.feature}=${it.raw_value} (${it.hint_vi || ''})`;
+          lbl.textContent = `${it.feature}=${it.raw_value ?? 'N/A'}`;
+          const track = document.createElement('div');
+          track.className = 'col-span-6 h-2 bg-slate-800/90 rounded overflow-hidden';
+          const fill = document.createElement('div');
+          fill.className = val >= 0 ? 'h-full bg-rose-500/85 rounded' : 'h-full bg-cyan-400/80 rounded';
+          fill.style.width = `${Math.max(4, pct)}%`;
+          track.appendChild(fill);
+          const num = document.createElement('span');
+          num.className = `col-span-2 text-right font-bold ${val >= 0 ? 'text-rose-300' : 'text-cyan-300'}`;
+          num.textContent = `${val >= 0 ? '+' : ''}${val.toFixed(3)}`;
+          row.append(lbl, track, num);
+          shapBars.appendChild(row);
+        });
+      } else {
+        shapPanel.classList.add('hidden');
+        shapBars.innerHTML = '';
+      }
+    }
 
     document.getElementById('ai-header-title').textContent = data.aiTitle;
     document.getElementById('ai-model-badge').textContent = data.aiModelBadge;

@@ -539,15 +539,147 @@ def cmd_benchmark(args):
 
 def cmd_benchmark_compare(args):
 
-    """Chạy so sánh định lượng: Thủ công vs Playbook cố định vs AI SOC Agent ReAct đa bước."""
+    """Chạy so sánh định lượng: Playbook cố định vs AI SOC Agent / SentinelXDR Cross-Layer."""
 
     from scripts.compare_wazuh_vs_agent import run_comparison
 
     run_comparison(
         live_llm=getattr(args, "live_llm", False),
         live_sample=getattr(args, "live_sample", False),
+        cross_layer=getattr(args, "cross_layer", False),
         verbose=getattr(args, "verbose", False),
     )
+
+
+def cmd_replay_xdr(args):
+    """Phát lại trọn chuỗi trình diễn SentinelXDR 1-click trên 1 máy (dữ liệu XGBoost+TreeSHAP thật)."""
+    import json
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+    from unittest.mock import patch
+    import pandas as pd
+    from nids.soc_bridge import NidsSocBridge, DEFAULT_SAMPLE_CSV
+    from integrations.wazuh_listener import WazuhWebhookManager
+
+    runs_dir = Path(os.getenv("SOC_RUNS_DIR", "runs"))
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    if args.reset:
+        for fn in ("nids_alerts.jsonl", "wazuh_alerts.jsonl", "audit_trail.jsonl", "active_blocks.json", "monitor_state.json"):
+            p = runs_dir / fn
+            if p.exists():
+                p.unlink()
+        for p in runs_dir.glob("run_*.json"):
+            p.unlink()
+
+    bridge = NidsSocBridge(debounce_sec=0.0)
+    df = pd.read_csv(DEFAULT_SAMPLE_CSV)
+
+    def _pick_row(label: str) -> dict:
+        sub = df[df["Research_label"] == label]
+        if len(sub) == 0:
+            raise ValueError(f"Không tìm thấy mẫu '{label}' trong {DEFAULT_SAMPLE_CSV}")
+        return sub.iloc[0].to_dict()
+
+    def _wazuh_evt(rule_id: str, level: int, desc: str, src_ip, user: str, log: str, offset_sec: float, srcuser=None) -> dict:
+        data = {}
+        if src_ip:
+            data["srcip"] = src_ip
+        if user:
+            data["dstuser"] = user
+        if srcuser:
+            data["srcuser"] = srcuser
+        return {
+            "id": f"xdr-demo-{rule_id}-{int(offset_sec * 10)}-{user}",
+            "timestamp": (datetime.now(timezone.utc) + timedelta(seconds=offset_sec)).isoformat(),
+            "rule": {"id": rule_id, "level": level, "description": desc},
+            "agent": {"id": "001", "name": "ubuntu-lab", "ip": "192.168.56.101"},
+            "data": data,
+            "full_log": log,
+        }
+
+    mgr = WazuhWebhookManager(auto_block=True, test_mode=True, async_ai=False, reset_state=args.reset)
+    print("\n" + "=" * 78)
+    print("🚀 SENTINELXDR 1-CLICK REPLAY SHOWCASE (XGBoost E2 + Exact TreeSHAP THẬT)")
+    print("=" * 78)
+
+    def _fake_investigate(alert_arg, verbose=False):
+        nids_ctx = alert_arg.get("nids") or {}
+        corr = alert_arg.get("correlation") or {}
+        sh = (nids_ctx.get("shap_explanation") or {}).get("summary_vi") or ""
+        src_ip = alert_arg.get("src_ip") or corr.get("correlated_ip") or "N/A"
+        is_prot = bool(corr.get("is_false_positive_protected"))
+        steps = [
+            {
+                "thought": f"Tra cứu lịch sử Wazuh cho IP {src_ip} để xác minh chuỗi sự kiện.",
+                "tool": "query_wazuh_history",
+                "args": {"src_ip": src_ip, "lines": 200},
+                "result": {"status": "ok", "data": {"source": "replay"}},
+            }
+        ]
+        if nids_ctx or "T1595" in str(corr.get("mitre_techniques") or []):
+            steps.append({
+                "thought": "Đối chiếu bằng chứng luồng mạng NIDS và đóng góp TreeSHAP (raw margin).",
+                "tool": "query_nids_shap_flows",
+                "args": {"src_ip": src_ip, "limit": 10},
+                "result": {"status": "ok", "data": {"summary": sh}},
+            })
+        steps.append({
+            "thought": "Kiểm tra cấu hình SSH và tài khoản ngoài baseline.",
+            "tool": "inspect_user_changes",
+            "args": {},
+            "result": {"status": "ok", "data": {"unexpected_users": []}},
+        })
+        run_obj = {
+            "started": datetime.now().isoformat(),
+            "model": "Replay Showcase (TreeSHAP thật + kịch bản ReAct mẫu)",
+            "elapsed_sec": 0.04,
+            "tool_calls": len(steps),
+            "tools_used": [s["tool"] for s in steps],
+            "alert": alert_arg,
+            "steps": steps,
+            "conclusion": {
+                "verdict": "benign_likely" if is_prot else corr.get("verdict_hint", "malicious_activity_likely"),
+                "severity": "low" if is_prot else corr.get("severity", "high"),
+                "confidence": corr.get("confidence", "high"),
+                "summary": corr.get("reason") or alert_arg.get("summary", ""),
+                "evidence": list(corr.get("timeline_summary") or [])[:4],
+                "missing_data": [],
+                "recommended_actions": list(corr.get("recommended_actions") or []),
+            },
+        }
+        run_file = runs_dir / f"run_xdr_{datetime.now().strftime('%H%M%S_%f')}.json"
+        run_file.write_text(json.dumps(run_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        return run_obj
+
+    with patch("integrations.wazuh_listener.investigate", side_effect=_fake_investigate), \
+         patch("integrations.wazuh_listener.send_alert_email", return_value={"status": "skipped", "reason": "replay-xdr offline mode", "preview_path": "runs/alerts/replay.html"}):
+        # 1. Cross-Layer Kill Chain: Real NMAP_XMAS_TREE_SCAN -> Low-and-Slow SSH -> Sudo root
+        p_nmap = bridge.analyze_flow(_pick_row("NMAP_XMAS_TREE_SCAN"), meta={"src_ip": "192.168.56.10", "dst_ip": "192.168.56.101", "proto": "tcp"}, force_emit=True)
+        if p_nmap:
+            mgr.process_nids_alert(p_nmap)
+        for i in range(3):
+            mgr.process_wazuh_alert(_wazuh_evt("5760", 5, "sshd: Authentication failed.", "192.168.56.10", "ubuntu", f"Failed password for ubuntu from 192.168.56.10 port 5100{i} ssh2", 5 + i * 3))
+        mgr.process_wazuh_alert(_wazuh_evt("5715", 3, "sshd: authentication success.", "192.168.56.10", "ubuntu", "Accepted password for ubuntu from 192.168.56.10 port 51009 ssh2", 18))
+        mgr.process_wazuh_alert(_wazuh_evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root", "sudo[901]: ubuntu : TTY=pts/1 ; USER=root ; COMMAND=/bin/su - root", 22, srcuser="ubuntu"))
+
+        # 2. Real DOS_SYN_Hping flow
+        p_dos = bridge.analyze_flow(_pick_row("DOS_SYN_Hping"), meta={"src_ip": "198.51.100.55", "dst_ip": "192.168.56.101", "proto": "tcp"}, force_emit=True)
+        if p_dos:
+            mgr.process_nids_alert(p_dos)
+
+        # 3. Distributed Botnet Password Spraying (3 distinct IPs -> ubuntu)
+        for idx_b, bot_ip in enumerate(("198.51.100.81", "198.51.100.82", "198.51.100.83")):
+            for j in range(2):
+                mgr.process_wazuh_alert(_wazuh_evt("5760", 5, "sshd: Authentication failed.", bot_ip, "ubuntu", f"Failed password for ubuntu from {bot_ip} port 600{idx_b}{j} ssh2", 30 + idx_b * 5 + j))
+
+        # 4. Trusted Admin SSH Key Guard (0% self-lockout)
+        mgr.process_wazuh_alert(_wazuh_evt("5715", 3, "sshd: Accepted publickey.", "192.168.56.1", "admin_duytien", "Accepted publickey for admin_duytien from 192.168.56.1 port 55100 ssh2: ED25519", 60))
+        mgr.process_wazuh_alert(_wazuh_evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root", "sudo[999]: admin_duytien : TTY=pts/0 ; USER=root ; COMMAND=/bin/su -", 65, srcuser="admin_duytien"))
+
+    print("\n" + "=" * 78)
+    print(f"✅ Hoàn tất replay-xdr vào '{runs_dir}/' (NIDS alerts: {mgr.total_nids_alerts_received} | Blocks: {mgr.total_blocks_executed} | Multi-step: {mgr.total_multistep_detected} | FP prevented: {mgr.total_false_positives_prevented})")
+    print("👉 Mở giao diện trực quan ngay bằng: .\\.venv\\Scripts\\python.exe cli.py ui")
+    print("=" * 78 + "\n")
 
 def cmd_test_email(args):
 
@@ -752,12 +884,19 @@ def main():
 
     p_cmp.add_argument("--live-llm", action="store_true", help="Đo thời gian thực tế với Local Ollama qwen3:4b cho toàn bộ 20 kịch bản")
     p_cmp.add_argument("--live-sample", action="store_true", help="Chạy Tầng 1 đủ 20 kịch bản + Tầng 2 Ollama qwen3:4b thật trên 6 kịch bản đại diện")
+    p_cmp.add_argument("--cross-layer", action="store_true", help="Mở rộng đánh giá 26 kịch bản (gồm 6 kịch bản liên tầng NIDS XGBoost+TreeSHAP + HIDS)")
 
     p_cmp.add_argument("--llm-sec", type=float, default=15.2, help="Độ trễ LLM tham chiếu của phần cứng (giây)")
 
     p_cmp.add_argument("-v", "--verbose", action="store_true", help="Hiển thị log xử lý chi tiết")
 
     p_cmp.set_defaults(func=cmd_benchmark_compare)
+
+    # Lệnh: replay-xdr (Trình diễn SentinelXDR 1-click trên 1 máy laptop)
+
+    p_rx = subparsers.add_parser("replay-xdr", help="Phát lại kịch bản trình diễn liên tầng SentinelXDR 1-click (dữ liệu XGBoost+TreeSHAP thật)")
+    p_rx.add_argument("--reset", action="store_true", help="Xóa dữ liệu runs/ cũ trước khi phát lại")
+    p_rx.set_defaults(func=cmd_replay_xdr)
 
     args = parser.parse_args()
 

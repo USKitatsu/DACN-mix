@@ -417,17 +417,102 @@ def _build_policy_checks(src_ip: str, is_blocked: bool, block_info: Optional[dic
     )
 
 
+def load_real_nids_alerts(runs_path: Path, max_items: int = 60) -> List[Dict[str, Any]]:
+    """Đọc các cảnh báo tầng mạng NIDS (XGBoost E2 + Exact TreeSHAP) từ runs/nids_alerts.jsonl."""
+    lines = _read_tail_lines(runs_path / "nids_alerts.jsonl", max_lines=max_items * 2, max_bytes=600_000)
+    items: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for line in reversed(lines):
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        raw = obj.get("raw_nids") or {}
+        alt = obj.get("alert") or {}
+        nids_ctx = alt.get("nids") or raw
+        nid = raw.get("id") or nids_ctx.get("id")
+        if nid:
+            if nid in seen_ids:
+                continue
+            seen_ids.add(nid)
+        shap_obj = nids_ctx.get("shap_explanation") or raw.get("shap_explanation") or {}
+        src_ip = str(alt.get("src_ip") or raw.get("src_ip") or "N/A")
+        dst_ip = str(raw.get("dst_ip") or nids_ctx.get("dst_ip") or "192.168.56.101")
+        dst_port = int(nids_ctx.get("dst_port") or raw.get("dst_port") or 0)
+        proto = str(nids_ctx.get("proto") or raw.get("proto") or "tcp")
+        pred_label = str(nids_ctx.get("predicted_label") or raw.get("predicted_label") or "UNKNOWN")
+        conf = float(nids_ctx.get("confidence") or raw.get("confidence") or 0.0)
+        burst = int(nids_ctx.get("burst_flow_count") or raw.get("burst_flow_count") or 1)
+        mitre_ids = list(nids_ctx.get("mitre_id") or raw.get("mitre_id") or [])
+        mitre_tac = list(nids_ctx.get("mitre_tactic") or raw.get("mitre_tactic") or [])
+        items.append({
+            "id": str(nid or len(items)),
+            "received_at": str(obj.get("received_at") or raw.get("timestamp") or "")[:19].replace("T", " "),
+            "src_ip": src_ip,
+            "dst_ip": dst_ip,
+            "dst_port": dst_port,
+            "proto": proto,
+            "predicted_label": pred_label,
+            "category": str(nids_ctx.get("category") or raw.get("category") or "unknown"),
+            "confidence": conf,
+            "burst_flow_count": burst,
+            "severity_hint": str(alt.get("severity_hint") or raw.get("severity_hint") or "medium"),
+            "mitre": f"{', '.join(mitre_ids)} • {', '.join(mitre_tac)}" if mitre_ids else "Chưa gán MITRE",
+            "timings_ms": nids_ctx.get("timings_ms") or raw.get("timings_ms") or {},
+            "shap_explanation": shap_obj,
+            "alert_obj": alt,
+        })
+        if len(items) >= max_items:
+            break
+    return items
+
+
+def count_real_nids_alerts(runs_path: Path) -> int:
+    fpath = runs_path / "nids_alerts.jsonl"
+    if not fpath.exists():
+        return 0
+    try:
+        with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+            return sum(1 for line in f if line.strip())
+    except Exception:
+        return 0
+
+
 def build_real_cockpit_payload() -> Dict[str, Any]:
-    """Tổng hợp toàn bộ dữ liệu THẬT từ runs/ thành JSON cho giao diện Stitch Cyber Cockpit."""
+    """Tổng hợp toàn bộ dữ liệu THẬT từ runs/ thành JSON cho giao diện SentinelXDR Cyber Cockpit."""
     rdir = _runs_dir()
     total_alerts_count = count_real_wazuh_alerts(rdir)
+    total_nids_count = count_real_nids_alerts(rdir)
     total_runs_count = count_real_react_runs(rdir)
     alerts = load_real_wazuh_alerts(rdir, max_items=80)
+    nids_alerts = load_real_nids_alerts(rdir, max_items=40)
     runs = load_real_react_runs(rdir, max_runs=20)
     active_blocks = load_active_blocks(str(rdir))
     audit_logs = load_real_audit_logs(rdir, max_items=40)
     webhook_up = check_webhook_port()
     ollama_up, ollama_models = check_ollama_status()
+
+    # Ánh xạ nhanh IP -> cảnh báo NIDS+TreeSHAP mới nhất để ghép chéo vào sự cố XDR
+    nids_by_ip: Dict[str, Dict[str, Any]] = {}
+    for na in nids_alerts:
+        if na["src_ip"] not in nids_by_ip and na["src_ip"] != "N/A":
+            nids_by_ip[na["src_ip"]] = na
+
+    def _pack_nids_shap(na: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not na:
+            return None
+        sh = na.get("shap_explanation") or {}
+        if not sh.get("top_contributions"):
+            return None
+        return {
+            "predicted_label": na.get("predicted_label"),
+            "category": na.get("category"),
+            "confidence": round(float(na.get("confidence", 0.0)), 4),
+            "burst_flow_count": int(na.get("burst_flow_count", 1)),
+            "summary_vi": sh.get("summary_vi", ""),
+            "note": sh.get("note", "Exact TreeSHAP trên raw margin (không phải % xác suất)."),
+            "top_contributions": (sh.get("top_contributions") or [])[:6],
+        }
 
     incidents: List[Dict[str, Any]] = []
 
@@ -473,12 +558,32 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
         started = str(r.get("started") or "")
 
         tool_count = int(r.get("tool_calls", len(steps)))
+        matched_nids = nids_by_ip.get(src_ip)
+        is_cross_layer = bool(matched_nids) or alt.get("source") == "nids_xgboost_shap" or "T1595" in mitre_str
+        if alt.get("source") == "nids_xgboost_shap" and isinstance(alt.get("nids"), dict):
+            nids_shap_obj = _pack_nids_shap({
+                "predicted_label": alt["nids"].get("predicted_label"),
+                "category": alt["nids"].get("category"),
+                "confidence": alt["nids"].get("confidence", 0.0),
+                "burst_flow_count": alt["nids"].get("burst_flow_count", 1),
+                "shap_explanation": alt["nids"].get("shap_explanation") or {},
+            })
+            src_tag = "NIDS • XGBOOST+SHAP"
+        elif is_cross_layer:
+            nids_shap_obj = _pack_nids_shap(matched_nids)
+            src_tag = "XDR • CROSS-LAYER"
+        else:
+            nids_shap_obj = None
+            src_tag = "SIEM • WAZUH"
+
         incidents.append({
             "id": r.get("_file", f"run-{len(incidents)}"),
             "shortId": r.get("_file", "").replace(".json", ""),
             "title": w.get("description") or alt.get("summary") or f"Sự cố {rule_id}",
             "severity": sev_label,
             "severityClass": sev_cls,
+            "sourceTag": src_tag,
+            "nidsShap": nids_shap_obj,
             "meta": f"{r.get('_file')} • Rule {rule_id} • {tool_count} tool calls • {r.get('elapsed_sec', 0)}s",
             "sourceLabel": f"Phiên thật: runs/{r.get('_file')}",
             "timeShort": started[11:19] if len(started) >= 19 else started,
@@ -505,18 +610,69 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "rawAlert": alt,
         })
 
-    # 2. Bổ sung thêm các cảnh báo Wazuh thật mới nhất chưa có phiên ReAct (tối đa 10 mục)
+    # 2. Bổ sung thêm các cảnh báo NIDS+TreeSHAP thật mới nhất (tối đa 8 mục)
+    for idx_n, na in enumerate(nids_alerts[:8]):
+        src_ip = na["src_ip"]
+        is_blk = src_ip in active_blocks
+        sev_label, sev_cls = _sev_ui(na["severity_hint"])
+        prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
+        sh = na.get("shap_explanation") or {}
+        incidents.append({
+            "id": f"NIDS-{na['id'] or idx_n}",
+            "shortId": f"NIDS:{na['predicted_label']}",
+            "title": f"[NIDS] {na['predicted_label']} ({na['confidence']:.1%}) -> {na['dst_ip']}:{na['dst_port']}",
+            "severity": sev_label,
+            "severityClass": sev_cls,
+            "sourceTag": "NIDS • XGBOOST+SHAP",
+            "nidsShap": _pack_nids_shap(na),
+            "meta": f"NIDS {na['id']} • {na['proto'].upper()} • burst={na['burst_flow_count']} • {na['received_at']}",
+            "sourceLabel": "Cảm biến thật: runs/nids_alerts.jsonl",
+            "timeShort": na["received_at"][11:19] if len(na["received_at"]) >= 19 else na["received_at"],
+            "toolCalls": 0,
+            "aiTitle": "PHÁT HIỆN TẦNG MẠNG (XGBOOST E2 + EXACT TREESHAP)",
+            "aiModelBadge": "RT-IoT2022 E2 • 40 features",
+            "aiVerdictBadge": f"{na['predicted_label']} ({na['confidence']:.1%})",
+            "aiVerdictClass": "bg-cyan-500/20 text-cyan-300 border-cyan-500/40",
+            "aiSummary": sh.get("summary_vi") or f"Phát hiện lưu lượng {na['predicted_label']} từ {src_ip}.",
+            "endpoint": f"{na['dst_ip']}:{na['dst_port']} ({na['proto'].upper()})",
+            "srcIp": src_ip,
+            "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip)[0] else "NIDS Flow"),
+            "account": "network_flow",
+            "mitre": na["mitre"],
+            "timeline": [
+                {"time": na["received_at"], "desc": f"XGBoost E2 gắn nhãn {na['predicted_label']} (conf={na['confidence']:.2%}, burst={na['burst_flow_count']}).", "isTool": True},
+                {"time": "TreeSHAP", "desc": sh.get("summary_vi") or "Không có dữ liệu SHAP.", "isTool": False},
+            ],
+            "rawLog": json.dumps({
+                "src_ip": src_ip, "dst_ip": na["dst_ip"], "dst_port": na["dst_port"],
+                "proto": na["proto"], "predicted_label": na["predicted_label"],
+                "confidence": round(na["confidence"], 4), "timings_ms": na["timings_ms"],
+            }, ensure_ascii=False),
+            "proposalBadge": prop_badge,
+            "proposal": prop_text,
+            "checks": checks,
+            "isBlocked": is_blk,
+            "primaryBtnText": "Gỡ chặn UFW ngay" if is_blk else "Chặn UFW 15 phút",
+            "secondaryBtnText": "Chạy ReAct Ollama",
+            "disclaimer": "Thực thi thật qua Policy Engine & /usr/local/sbin/soc-block-ip",
+            "rawAlert": na["alert_obj"],
+        })
+
+    # 3. Bổ sung thêm các cảnh báo Wazuh thật mới nhất chưa có phiên ReAct (tối đa 10 mục)
     for idx_a, a in enumerate(alerts[:10]):
         src_ip = a["src_ip"]
         is_blk = src_ip in active_blocks
         sev_label, sev_cls = _sev_ui(a["severity_hint"])
         prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
+        matched_nids = nids_by_ip.get(src_ip)
         incidents.append({
             "id": f"WAZUH-{a['wazuh_id'] or idx_a}",
             "shortId": f"Rule {a['rule_id']} (Lv.{a['level']})",
             "title": a["description"] or f"Wazuh Rule {a['rule_id']}",
             "severity": sev_label,
             "severityClass": sev_cls,
+            "sourceTag": "XDR • CROSS-LAYER" if matched_nids else "SIEM • WAZUH",
+            "nidsShap": _pack_nids_shap(matched_nids),
             "meta": f"Wazuh ID {a['wazuh_id'] or 'N/A'} • Rule {a['rule_id']} (Level {a['level']}) • {a['received_at']}",
             "sourceLabel": "Cảnh báo thật: runs/wazuh_alerts.jsonl",
             "timeShort": a["received_at"][11:19] if len(a["received_at"]) >= 19 else a["received_at"],
@@ -545,11 +701,19 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "rawAlert": a["alert_obj"],
         })
 
-    # 3. Hợp nhất nhật ký thật cho Live SOC Terminal (Wazuh Alerts + Audit Trail)
+    # 4. Hợp nhất nhật ký thật cho Live SOC Terminal (Audit Trail + NIDS XGBoost + Wazuh Alerts)
     terminal_logs: List[Dict[str, str]] = []
     for al in audit_logs[:25]:
         terminal_logs.append(al)
-    for a in alerts[:55]:
+    for na in nids_alerts[:20]:
+        lvl = "CRIT" if na["category"] in ("dos", "mitm", "bruteforce") else "WARN"
+        terminal_logs.append({
+            "time": na["received_at"][11:19] if len(na["received_at"]) >= 19 else na["received_at"],
+            "level": lvl,
+            "agent": "NIDS-XGBoost",
+            "text": f"{na['predicted_label']} ({na['confidence']:.1%}, burst={na['burst_flow_count']}) {na['src_ip']} -> {na['dst_ip']}:{na['dst_port']}",
+        })
+    for a in alerts[:40]:
         lvl = "CRIT" if a["level"] >= 10 else ("WARN" if a["level"] >= 5 else "INFO")
         terminal_logs.append({
             "time": a["received_at"][11:19] if len(a["received_at"]) >= 19 else a["received_at"],
@@ -574,6 +738,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "high_severity_count": high_cnt,
             "active_blocks_count": len(active_blocks),
             "wazuh_alerts_count": total_alerts_count,
+            "nids_alerts_count": total_nids_count,
         },
         "incidents": incidents,
         "terminal_logs": terminal_logs[:80],
@@ -691,7 +856,7 @@ def _start_ui_api_server() -> Tuple[str, str]:
 
 def main():
     st.set_page_config(
-        page_title="Trung tâm vận hành an ninh | AI SOC TIER-1",
+        page_title="SentinelXDR • Dual-AI SOC Command Center",
         page_icon=":material/security:",
         layout="wide",
         initial_sidebar_state="collapsed",
