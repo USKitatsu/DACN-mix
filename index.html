@@ -135,8 +135,8 @@
       </div>
       <div class="whitespace-nowrap shrink-0">
         <div class="flex items-center gap-2">
-          <h1 class="text-xs md:text-sm font-bold tracking-tight text-white">Hệ thống Tác tử An ninh mạng Tự trị</h1>
-          <span class="text-[9.5px] px-1.5 py-0.2 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 font-mono font-medium badge-pill">AI SOC TIER-1</span>
+          <h1 class="text-xs md:text-sm font-bold tracking-tight text-white">SentinelXDR - Phòng thủ Đa tầng &amp; AI SOC Tự trị</h1>
+          <span class="text-[9.5px] px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 font-mono font-medium badge-pill">DUAL-AI XDR</span>
           <span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-medium badge-pill">LIVE REAL DATA</span>
         </div>
       </div>
@@ -199,8 +199,8 @@
     </div>
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-slate-500">
       <div>
-        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Cảnh báo Wazuh thật</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap">Đã lọc trùng alert id</p>
+        <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Cảnh báo đa tầng</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap" id="stat-alerts-sub">Wazuh + NIDS TreeSHAP</p>
       </div>
       <span class="text-xl font-bold text-white tracking-tight font-mono ml-2" id="stat-alerts">00</span>
     </div>
@@ -222,7 +222,7 @@
       <div class="p-2 space-y-1.5 overflow-y-auto flex-1 min-h-0" id="incident-list-container"></div>
 
       <div class="p-1.5 bg-soc-surface/80 border-t border-soc-border text-center flex-shrink-0">
-        <p class="text-[10px] text-slate-400 font-mono whitespace-nowrap" id="queue-footer-text">Nguồn: runs/run_*.json &amp; runs/wazuh_alerts.jsonl</p>
+        <p class="text-[10px] text-slate-400 font-mono whitespace-nowrap" id="queue-footer-text">Nguồn: runs/run_*.json • wazuh_alerts.jsonl • nids_alerts.jsonl</p>
       </div>
     </section>
 
@@ -268,15 +268,15 @@
       </div>
 
       <!-- TreeSHAP Explainability Panel (hiển thị khi sự cố có dữ liệu NIDS XGBoost E2 + Exact TreeSHAP) -->
-      <div class="hidden bg-cyan-950/20 border border-cyan-500/35 rounded-lg p-2 my-1 flex-shrink-0" id="nids-shap-panel">
+      <div class="hidden bg-cyan-950/20 border border-cyan-500/35 rounded-lg p-1.5 my-1 flex-shrink-0" id="nids-shap-panel">
         <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
-          <div class="flex items-center gap-1.5 text-cyan-300 text-[10.5px] font-semibold font-mono whitespace-nowrap">
+          <div class="flex items-center gap-1.5 text-cyan-300 text-[10px] font-semibold font-mono whitespace-nowrap">
             <span>GIẢI THÍCH ĐẶC TRƯNG NIDS • EXACT TREESHAP</span>
             <span class="text-[9px] bg-cyan-500/20 text-cyan-200 px-1.5 py-0.2 rounded border border-cyan-500/40 badge-pill" id="shap-label-badge">--</span>
           </div>
-          <span class="text-[9px] text-slate-400 font-mono" id="shap-note-text">Raw margin (không phải % xác suất)</span>
+          <span class="text-[8.5px] text-slate-400 font-mono" id="shap-note-text">Raw margin (không phải % xác suất)</span>
         </div>
-        <div class="space-y-1" id="shap-bars-container"></div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-3 gap-y-0.5" id="shap-bars-container"></div>
       </div>
 
       <!-- 4 Key Metadata Chips -->
@@ -501,7 +501,11 @@
       : 'Dữ liệu thật từ runs/';
     document.getElementById('stat-high').textContent = pad2(stats.high_severity_count);
     document.getElementById('stat-blocked').textContent = pad2(stats.active_blocks_count);
-    document.getElementById('stat-alerts').textContent = pad2(stats.wazuh_alerts_count);
+    const wCnt = Number(stats.wazuh_alerts_count || 0);
+    const nCnt = Number(stats.nids_alerts_count || 0);
+    document.getElementById('stat-alerts').textContent = pad2(wCnt + nCnt);
+    const subEl = document.getElementById('stat-alerts-sub');
+    if (subEl) subEl.textContent = `${wCnt} Wazuh • ${nCnt} NIDS TreeSHAP`;
   }
 
   function renderIncidentQueue(state) {
@@ -606,13 +610,13 @@
           const val = Number(it.shap_value || 0);
           const pct = Math.min(100, Math.round((Math.abs(val) / maxAbs) * 100));
           const row = document.createElement('div');
-          row.className = 'grid grid-cols-12 items-center gap-2 text-[9.5px] font-mono';
+          row.className = 'grid grid-cols-12 items-center gap-1.5 text-[9px] font-mono leading-tight';
           const lbl = document.createElement('span');
-          lbl.className = 'col-span-4 text-slate-300 truncate';
+          lbl.className = 'col-span-5 text-slate-300 truncate';
           lbl.title = `${it.feature}=${it.raw_value} (${it.hint_vi || ''})`;
           lbl.textContent = `${it.feature}=${it.raw_value ?? 'N/A'}`;
           const track = document.createElement('div');
-          track.className = 'col-span-6 h-2 bg-slate-800/90 rounded overflow-hidden';
+          track.className = 'col-span-5 h-1.5 bg-slate-800/90 rounded overflow-hidden';
           const fill = document.createElement('div');
           fill.className = val >= 0 ? 'h-full bg-rose-500/85 rounded' : 'h-full bg-cyan-400/80 rounded';
           fill.style.width = `${Math.max(4, pct)}%`;

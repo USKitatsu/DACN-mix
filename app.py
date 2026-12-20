@@ -552,9 +552,13 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
 
         prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
         rule_id = str(w.get("rule_id") or alt.get("rule") or "N/A")
-        mitre_ids = w.get("mitre_id") or []
+        corr_obj = alt.get("correlation") if isinstance(alt.get("correlation"), dict) else {}
+        mitre_ids = list(dict.fromkeys([
+            *(str(m) for m in (w.get("mitre_id") or []) if m),
+            *(str(m) for m in (corr_obj.get("mitre_techniques") or []) if m),
+        ]))
         mitre_tac = w.get("mitre_tactic") or []
-        mitre_str = f"{', '.join(mitre_ids)} • {', '.join(mitre_tac)}" if mitre_ids else "MITRE ATT&CK (ReAct)"
+        mitre_str = f"{', '.join(mitre_ids)} • {', '.join(mitre_tac)}" if (mitre_ids and mitre_tac) else (", ".join(mitre_ids) if mitre_ids else "MITRE ATT&CK (ReAct)")
         started = str(r.get("started") or "")
 
         tool_count = int(r.get("tool_calls", len(steps)))
