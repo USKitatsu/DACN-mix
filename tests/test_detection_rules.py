@@ -40,7 +40,7 @@ raw_sample = """
 2026-10-14T08:01:00+00:00 lab-srv sudo: testuser : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/home/testuser ; USER=root ; COMMAND=/bin/bash
 2026-10-14T08:02:00+00:00 lab-srv useradd[555]: new user: name=evil_backdoor, UID=1005, GID=1005, home=/home/evil_backdoor, shell=/bin/bash
 2026-10-14T08:03:00+00:00 lab-srv usermod[666]: add 'evil_backdoor' to group 'sudo'
-2026-10-14T08:04:00+00:00 lab-srv sudo: admin_duytien : TTY=pts/0 ; PWD=/home/admin_duytien ; USER=root ; COMMAND=/usr/bin/su -
+2026-10-14T08:04:00+00:00 lab-srv sudo: soc_admin : TTY=pts/0 ; PWD=/home/soc_admin ; USER=root ; COMMAND=/usr/bin/su -
 """
 events = parse_log(raw_sample)
 types = [e.event_type for e in events]

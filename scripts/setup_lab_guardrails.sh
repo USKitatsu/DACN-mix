@@ -21,13 +21,13 @@ mkdir -p /home/agent_soc/.ssh
 chown -R agent_soc:agent_soc /home/agent_soc/.ssh
 chmod 700 /home/agent_soc/.ssh
 
-if ! id "admin_duytien" >/dev/null 2>&1; then
-    useradd -m -s /bin/bash admin_duytien
-    usermod -aG sudo admin_duytien || true
-    mkdir -p /home/admin_duytien/.ssh
-    chown -R admin_duytien:admin_duytien /home/admin_duytien/.ssh
-    chmod 700 /home/admin_duytien/.ssh
-    echo "[+] Đã tạo tài khoản quản trị mẫu admin_duytien (nhóm sudo)."
+if ! id "soc_admin" >/dev/null 2>&1; then
+    useradd -m -s /bin/bash soc_admin
+    usermod -aG sudo soc_admin || true
+    mkdir -p /home/soc_admin/.ssh
+    chown -R soc_admin:soc_admin /home/soc_admin/.ssh
+    chmod 700 /home/soc_admin/.ssh
+    echo "[+] Đã tạo tài khoản quản trị mẫu soc_admin (nhóm sudo)."
 fi
 
 # 1. Tạo script kiểm soát chặn IP: /usr/local/sbin/soc-block-ip

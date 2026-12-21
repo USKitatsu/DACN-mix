@@ -673,8 +673,8 @@ def cmd_replay_xdr(args):
                 mgr.process_wazuh_alert(_wazuh_evt("5760", 5, "sshd: Authentication failed.", bot_ip, "ubuntu", f"Failed password for ubuntu from {bot_ip} port 600{idx_b}{j} ssh2", 30 + idx_b * 5 + j))
 
         # 4. Trusted Admin SSH Key Guard (0% self-lockout)
-        mgr.process_wazuh_alert(_wazuh_evt("5715", 3, "sshd: Accepted publickey.", "192.168.56.1", "admin_duytien", "Accepted publickey for admin_duytien from 192.168.56.1 port 55100 ssh2: ED25519", 60))
-        mgr.process_wazuh_alert(_wazuh_evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root", "sudo[999]: admin_duytien : TTY=pts/0 ; USER=root ; COMMAND=/bin/su -", 65, srcuser="admin_duytien"))
+        mgr.process_wazuh_alert(_wazuh_evt("5715", 3, "sshd: Accepted publickey.", "192.168.56.1", "soc_admin", "Accepted publickey for soc_admin from 192.168.56.1 port 55100 ssh2: ED25519", 60))
+        mgr.process_wazuh_alert(_wazuh_evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root", "sudo[999]: soc_admin : TTY=pts/0 ; USER=root ; COMMAND=/bin/su -", 65, srcuser="soc_admin"))
 
     print("\n" + "=" * 78)
     print(f"✅ Hoàn tất replay-xdr vào '{runs_dir}/' (NIDS alerts: {mgr.total_nids_alerts_received} | Blocks: {mgr.total_blocks_executed} | Multi-step: {mgr.total_multistep_detected} | FP prevented: {mgr.total_false_positives_prevented})")

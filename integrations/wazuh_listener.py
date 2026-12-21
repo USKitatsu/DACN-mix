@@ -385,11 +385,11 @@ ALLOWED_SUDO_EXACT_COMMANDS = {
 
 
 def get_baseline_allowed_sudoers() -> set:
-    return set(load_baseline_config().get("allowed_sudo_members", ["admin_duytien", "agent_soc", "admin"]))
+    return set(load_baseline_config().get("allowed_sudo_members", ["soc_admin", "agent_soc", "admin"]))
 
 
 def get_baseline_allowed_users() -> set:
-    return set(load_baseline_config().get("allowed_users", ["admin_duytien", "agent_soc", "admin"]))
+    return set(load_baseline_config().get("allowed_users", ["soc_admin", "agent_soc", "admin"]))
 
 
 def fast_path_triage(alert: dict) -> Optional[dict]:

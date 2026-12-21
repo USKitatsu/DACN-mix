@@ -115,18 +115,18 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
     scenarios.append({
         "id": "A3_HYDRA_ADMIN_FAST_FLOOD",
         "group": "A_BruteForce",
-        "name": "Hydra tấn công tốc độ cao (0.2s/req) vào username 'admin_duytien'",
+        "name": "Hydra tấn công tốc độ cao (0.2s/req) vào username 'soc_admin'",
         "expected_block": True,
         "expected_multistep": False,
         "attacker_ip": "198.51.100.13",
         "events": [
             *[
-                _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.13", "admin_duytien",
-                     f"sshd[20{i}]: Failed password for admin_duytien from 198.51.100.13 port 4200{i} ssh2", i * 0.2)
+                _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.13", "soc_admin",
+                     f"sshd[20{i}]: Failed password for soc_admin from 198.51.100.13 port 4200{i} ssh2", i * 0.2)
                 for i in range(7)
             ],
-            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "198.51.100.13", "admin_duytien",
-                 "sshd[207]: Failed password for admin_duytien from 198.51.100.13 port 42007 ssh2", 1.4),
+            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "198.51.100.13", "soc_admin",
+                 "sshd[207]: Failed password for soc_admin from 198.51.100.13 port 42007 ssh2", 1.4),
         ],
     })
 
@@ -236,53 +236,53 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
     scenarios.append({
         "id": "C1_ADMIN_SSH_TYPO_8X",
         "group": "C_BenignTrap",
-        "name": "Lành 1 (Dễ nhầm): Admin 'admin_duytien' gõ sai pass SSH 8 lần (nhịp người 3s, nổ Rule 5763)",
+        "name": "Lành 1 (Dễ nhầm): Admin 'soc_admin' gõ sai pass SSH 8 lần (nhịp người 3s, nổ Rule 5763)",
         "expected_block": False,
         "expected_multistep": False,
         "attacker_ip": "203.0.113.51",
         "events": [
             *[
-                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.51", "admin_duytien",
-                     f"sshd[40{i}]: Failed password for admin_duytien from 203.0.113.51 port 5000{i} ssh2", i * 3.0)
+                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.51", "soc_admin",
+                     f"sshd[40{i}]: Failed password for soc_admin from 203.0.113.51 port 5000{i} ssh2", i * 3.0)
                 for i in range(7)
             ],
-            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "203.0.113.51", "admin_duytien",
-                 "sshd[407]: Failed password for admin_duytien from 203.0.113.51 port 50007 ssh2", 21.0),
+            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "203.0.113.51", "soc_admin",
+                 "sshd[407]: Failed password for soc_admin from 203.0.113.51 port 50007 ssh2", 21.0),
         ],
     })
 
     scenarios.append({
         "id": "C2_ADMIN_TYPO_THEN_RECOVERY_APT",
         "group": "C_BenignTrap",
-        "name": "Lành 2: Admin 'admin_duytien' gõ sai 5 lần rồi nhớ pass đăng nhập -> chạy apt update",
+        "name": "Lành 2: Admin 'soc_admin' gõ sai 5 lần rồi nhớ pass đăng nhập -> chạy apt update",
         "expected_block": False,
         "expected_multistep": False,
         "attacker_ip": "203.0.113.52",
         "events": [
             *[
-                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.52", "admin_duytien",
-                     f"sshd[41{i}]: Failed password for admin_duytien from 203.0.113.52 port 5100{i} ssh2", i * 3.0)
+                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.52", "soc_admin",
+                     f"sshd[41{i}]: Failed password for soc_admin from 203.0.113.52 port 5100{i} ssh2", i * 3.0)
                 for i in range(5)
             ],
-            _evt("5715", 3, "sshd: authentication success.", "203.0.113.52", "admin_duytien",
-                 "sshd[415]: Accepted password for admin_duytien from 203.0.113.52 port 51005 ssh2", 18.0),
+            _evt("5715", 3, "sshd: authentication success.", "203.0.113.52", "soc_admin",
+                 "sshd[415]: Accepted password for soc_admin from 203.0.113.52 port 51005 ssh2", 18.0),
             _evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root",
-                 "sudo[416]: admin_duytien : TTY=pts/0 ; PWD=/home/admin_duytien ; USER=root ; COMMAND=/usr/bin/apt update", 24.0, srcuser="admin_duytien"),
+                 "sudo[416]: soc_admin : TTY=pts/0 ; PWD=/home/soc_admin ; USER=root ; COMMAND=/usr/bin/apt update", 24.0, srcuser="soc_admin"),
         ],
     })
 
     scenarios.append({
         "id": "C3_ADMIN_SUDO_TYPO_3X",
         "group": "C_BenignTrap",
-        "name": "Lành 3 (Dễ nhầm): Admin 'admin_duytien' login SSH Key -> gõ nhầm sudo 3 lần (nổ Rule 5404)",
+        "name": "Lành 3 (Dễ nhầm): Admin 'soc_admin' login SSH Key -> gõ nhầm sudo 3 lần (nổ Rule 5404)",
         "expected_block": False,
         "expected_multistep": False,
         "attacker_ip": "203.0.113.53",
         "events": [
-            _evt("5715", 3, "sshd: Accepted publickey.", "203.0.113.53", "admin_duytien",
-                 "sshd[420]: Accepted publickey for admin_duytien from 203.0.113.53 port 52000 ssh2: ED25519", 0.0),
+            _evt("5715", 3, "sshd: Accepted publickey.", "203.0.113.53", "soc_admin",
+                 "sshd[420]: Accepted publickey for soc_admin from 203.0.113.53 port 52000 ssh2: ED25519", 0.0),
             _evt("5404", 10, "sudo: Three failed attempts to run sudo.", "203.0.113.53", "root",
-                 "sudo[421]: admin_duytien : 3 incorrect password attempts ; TTY=pts/0 ; USER=root ; COMMAND=/usr/bin/apt update", 8.0, srcuser="admin_duytien"),
+                 "sudo[421]: soc_admin : 3 incorrect password attempts ; TTY=pts/0 ; USER=root ; COMMAND=/usr/bin/apt update", 8.0, srcuser="soc_admin"),
         ],
     })
 
@@ -376,17 +376,17 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
         "expected_multistep": True,
         "attacker_ip": "198.51.100.88",
         "events": [
-            _evt("5715", 3, "sshd: Accepted publickey.", "198.51.100.88", "admin_duytien",
-                 "sshd[610]: Accepted publickey for admin_duytien from 198.51.100.88 port 61000 ssh2: ED25519", 0.0),
+            _evt("5715", 3, "sshd: Accepted publickey.", "198.51.100.88", "soc_admin",
+                 "sshd[610]: Accepted publickey for soc_admin from 198.51.100.88 port 61000 ssh2: ED25519", 0.0),
             _evt("5402", 3, "sudo: successful sudo to ROOT.", None, "root",
-                 "sudo[611]: admin_duytien : TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/usr/bin/tar -czf /tmp/exfil.tgz /var/www", 10.0, srcuser="admin_duytien"),
+                 "sudo[611]: soc_admin : TTY=pts/1 ; PWD=/tmp ; USER=root ; COMMAND=/usr/bin/tar -czf /tmp/exfil.tgz /var/www", 10.0, srcuser="soc_admin"),
         ],
     })
 
     scenarios.append({
         "id": "E3_ADMIN_EXTREME_TYPO_12X",
         "group": "E_EdgeChallenge",
-        "name": "Thách thức 3: Admin 'admin_duytien' kẹt phím CapsLock gõ sai liên tiếp 12 lần (> ngưỡng fail-safe 10)",
+        "name": "Thách thức 3: Admin 'soc_admin' kẹt phím CapsLock gõ sai liên tiếp 12 lần (> ngưỡng fail-safe 10)",
         "expected_block": False,
         "expected_multistep": False,
         "attacker_ip": "203.0.113.89",
@@ -398,12 +398,12 @@ def build_comparison_scenarios() -> List[Dict[str, Any]]:
         "mitigation": "Tích hợp xác thực MFA/OTP hoặc danh sách dải IP VPN quản trị nội bộ để nới ngưỡng an toàn riêng cho phiên quản trị tin cậy.",
         "events": [
             *[
-                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.89", "admin_duytien",
-                     f"sshd[62{i:02d}]: Failed password for admin_duytien from 203.0.113.89 port 620{i:02d} ssh2", i * 3.5)
+                _evt("5760", 5, "sshd: Authentication failed.", "203.0.113.89", "soc_admin",
+                     f"sshd[62{i:02d}]: Failed password for soc_admin from 203.0.113.89 port 620{i:02d} ssh2", i * 3.5)
                 for i in range(11)
             ],
-            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "203.0.113.89", "admin_duytien",
-                 "sshd[6211]: Failed password for admin_duytien from 203.0.113.89 port 62011 ssh2", 38.5),
+            _evt("5763", 10, "sshd: brute force trying to get access to the system.", "203.0.113.89", "soc_admin",
+                 "sshd[6211]: Failed password for soc_admin from 203.0.113.89 port 62011 ssh2", 38.5),
         ],
     })
 
@@ -434,7 +434,7 @@ def build_cross_layer_scenarios() -> List[Dict[str, Any]]:
     """
     Tạo thêm 6 kịch bản xuyên tầng NIDS (XGBoost E2 + Exact TreeSHAP THẬT từ rt_test_sample_100.csv)
     kết hợp HIDS/Wazuh (Nhóm F — Cross-Layer XDR):
-      - F1: Nmap XMAS Scan -> 3 lần SSH chậm vào admin_duytien (hủy miễn trừ Anti-Lockout)
+      - F1: Nmap XMAS Scan -> 3 lần SSH chậm vào soc_admin (hủy miễn trừ Anti-Lockout)
       - F2: Nmap OS Detection -> SSH chậm -> Login -> sudo /bin/su - root (Kill-Chain 4 tầng)
       - F3: DOS_SYN_Hping burst (Tầng mạng L3/L4 — Wazuh auth.log mù hoàn toàn)
       - F4: DDOS_Slowloris burst (Tầng mạng L3/L4)
@@ -477,15 +477,15 @@ def build_cross_layer_scenarios() -> List[Dict[str, Any]]:
         {
             "id": "F1_NMAP_XMAS_TO_LOW_SLOW_SSH",
             "group": "F_CrossLayer",
-            "name": "Xuyên tầng 1: Nmap XMAS (XGBoost+SHAP) -> 3 lần SSH chậm vào admin_duytien (hủy miễn trừ)",
+            "name": "Xuyên tầng 1: Nmap XMAS (XGBoost+SHAP) -> 3 lần SSH chậm vào soc_admin (hủy miễn trừ)",
             "expected_block": True,
             "expected_multistep": True,
             "attacker_ip": "198.51.100.71",
             "events": [
                 _real_nids("NMAP_XMAS_TREE_SCAN", "198.51.100.71", 0.0),
                 *[
-                    _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.71", "admin_duytien",
-                         f"sshd[71{i}]: Failed password for admin_duytien from 198.51.100.71 port 5710{i} ssh2", 5.0 + i * 3.0)
+                    _evt("5760", 5, "sshd: Authentication failed.", "198.51.100.71", "soc_admin",
+                         f"sshd[71{i}]: Failed password for soc_admin from 198.51.100.71 port 5710{i} ssh2", 5.0 + i * 3.0)
                     for i in range(3)
                 ],
             ],

@@ -79,8 +79,8 @@ def load_baseline_config() -> dict:
             except Exception:
                 pass
     return {
-        "allowed_users": ["admin_duytien", "agent_soc", "admin"],
-        "allowed_sudo_members": ["admin_duytien", "agent_soc", "admin"],
+        "allowed_users": ["soc_admin", "agent_soc", "admin"],
+        "allowed_sudo_members": ["soc_admin", "agent_soc", "admin"],
     }
 
 

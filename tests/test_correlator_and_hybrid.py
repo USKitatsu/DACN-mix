@@ -130,12 +130,12 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
 
     def test_admin_ssh_password_mistype_no_false_block(self):
         """
-        Kịch bản lành dễ nhầm 1: Admin 'admin_duytien' (nằm trong baseline.json) gõ nhầm mật khẩu
+        Kịch bản lành dễ nhầm 1: Admin 'soc_admin' (nằm trong baseline.json) gõ nhầm mật khẩu
         8 lần liên tiếp với nhịp độ con người (3s/lần) từ IP VPN động (kích hoạt Wazuh Rule 5763 Level 10).
         Wazuh mặc định sẽ khóa IP này ngay lập tức; SOC Agent PHẢI bảo vệ không chặn nhầm!
         """
         vpn_ip = "203.0.113.50"
-        admin = "admin_duytien"
+        admin = "soc_admin"
 
         for i in range(7):
             p = _make_wazuh_payload(
@@ -177,12 +177,12 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
 
     def test_admin_sudo_typo_after_ssh_key_login_no_false_block(self):
         """
-        Kịch bản lành dễ nhầm 2: Admin 'admin_duytien' đã đăng nhập hợp lệ qua SSH PublicKey (Rule 5715),
+        Kịch bản lành dễ nhầm 2: Admin 'soc_admin' đã đăng nhập hợp lệ qua SSH PublicKey (Rule 5715),
         sau đó gõ nhầm mật khẩu sudo 3 lần (Wazuh Rule 5404 Level 10).
         SOC Agent KHÔNG được khóa nhầm IP của Admin.
         """
         admin_ip = "198.51.100.200"
-        admin = "admin_duytien"
+        admin = "soc_admin"
 
         p_key = _make_wazuh_payload(
             "5715", 3, "sshd: Accepted publickey.", admin_ip, admin,
@@ -206,10 +206,10 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
     def test_hydra_fast_attack_against_admin_username_still_blocked(self):
         """
         Chứng minh cơ chế Anti-Lockout KHÔNG bị lợi dụng: Nếu Hydra tấn công tốc độ cao (0.2s/lần)
-        hoặc kèm invalid-user probe vào chính tên user 'admin_duytien' -> Vẫn bị CHẶN TỨC THÌ!
+        hoặc kèm invalid-user probe vào chính tên user 'soc_admin' -> Vẫn bị CHẶN TỨC THÌ!
         """
         evil_ip = "198.51.100.91"
-        admin = "admin_duytien"
+        admin = "soc_admin"
         for i in range(7):
             p = _make_wazuh_payload(
                 "5760", 5, "sshd: Authentication failed.", evil_ip, admin,
@@ -291,7 +291,7 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
         và mở root shell (sudo su -) -> Chỉ giám sát (DEFER_TO_LLM), KHÔNG chặn IP và KHÔNG ngắt phiên.
         """
         admin_ip = "192.168.56.1"
-        admin = "admin_duytien"
+        admin = "soc_admin"
 
         p_key = _make_wazuh_payload(
             "5715", 3, "sshd: Accepted publickey.", admin_ip, admin,
@@ -315,11 +315,11 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
 
     def test_attacker_kali_low_and_slow_password_admin_sudo_su_still_blocked(self):
         """
-        Kẻ tấn công từ Kali (192.168.56.10) dò chậm mật khẩu 4 lần -> login password vào admin_duytien
+        Kẻ tấn công từ Kali (192.168.56.10) dò chậm mật khẩu 4 lần -> login password vào soc_admin
         -> chạy `sudo su -` -> Phải kích hoạt MULTISTEP_CONTAINMENT Stage 3, chặn IP và gắn compromised_user.
         """
         kali_ip = "192.168.56.10"
-        admin = "admin_duytien"
+        admin = "soc_admin"
 
         for i in range(4):
             p = _make_wazuh_payload(
@@ -358,14 +358,14 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
         """
         dec_prot = evaluate_action(
             "terminate_session",
-            "admin_duytien",
+            "soc_admin",
             context={"kill_chain_stage": 3, "src_ip": "192.168.56.1"},
         )
         self.assertFalse(dec_prot.allowed)
 
         dec_attacker = evaluate_action(
             "terminate_session",
-            "admin_duytien",
+            "soc_admin",
             context={"kill_chain_stage": 3, "src_ip": "192.168.56.10"},
         )
         self.assertTrue(dec_attacker.allowed)
@@ -373,7 +373,7 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
     def test_correlator_sqlite_persistence_survives_restart(self):
         """Trạng thái Kill-Chain lưu trên SQLite vẫn truy ngược được IP sau khi khởi tạo lại Correlator."""
         kali_ip = "192.168.56.10"
-        admin = "admin_duytien"
+        admin = "soc_admin"
         now_dt = datetime.now(timezone.utc)
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = os.path.join(tmpdir, "correlator_state.db")
@@ -417,9 +417,9 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
         def fake_run(cmd):
             called_cmds.append(cmd)
             if "getent passwd" in cmd:
-                return ("admin_duytien:x:1000:1000::/home/admin_duytien:/bin/bash\n", "")
+                return ("soc_admin:x:1000:1000::/home/soc_admin:/bin/bash\n", "")
             if "getent group sudo" in cmd:
-                return ("sudo:x:27:admin_duytien\n", "")
+                return ("sudo:x:27:soc_admin\n", "")
             return ("", "")
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -475,9 +475,9 @@ class TestMultiStepAndAntiLockout(unittest.TestCase):
             return ("SUCCESS: Terminated 1 targeted session handle(s)", "")
 
         with patch.object(tools_mod, "run_fixed_command", side_effect=fake_run):
-            res = tools_mod.terminate_user_sessions("admin_duytien", src_ip="192.168.56.10")
+            res = tools_mod.terminate_user_sessions("soc_admin", src_ip="192.168.56.10")
         self.assertEqual(res["status"], "ok")
-        self.assertEqual(captured[0], "sudo -n /usr/local/sbin/soc-kill-session admin_duytien 192.168.56.10")
+        self.assertEqual(captured[0], "sudo -n /usr/local/sbin/soc-kill-session soc_admin 192.168.56.10")
         self.assertEqual(res["data"]["target_ip"], "192.168.56.10")
 
 

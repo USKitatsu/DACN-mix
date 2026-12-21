@@ -4,7 +4,7 @@ tests/test_cross_layer_xdr.py - Kiểm thử tích hợp xuyên tầng SentinelX
 1. RTInferenceEngine (XGBoost E2) + exact TreeSHAP additivity error < 1e-3 trên mẫu thật.
 2. NidsSocBridge sinh payload hợp lệ, ánh xạ MITRE ATT&CK và debounce theo cửa sổ thời gian.
 3. Webhook /api/v1/nids-alert: Fail-Closed 401 (thiếu token), 422 (sai schema), 200 (hợp lệ).
-4. Cross-Layer Kill-Chain: Nmap -> SSH chậm vào admin_duytien hủy miễn trừ Anti-Lockout.
+4. Cross-Layer Kill-Chain: Nmap -> SSH chậm vào soc_admin hủy miễn trừ Anti-Lockout.
 5. DOS_SYN_Hping: chặn IP tấn công, nhưng PolicyEngine TỪ CHỐI chặn Protected IP (192.168.56.1).
 6. E1 Distributed Botnet Password Spraying: 3 IP x 2 lỗi -> FAST_BLOCK (T1110.003).
 7. Tool #7 query_nids_shap_flows (Zero-Trust) + tích hợp prompt agent.py + Cockpit app.py.
@@ -164,12 +164,12 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
         self.assertEqual(dec_nmap.route, "TELEMETRY_ONLY")
         self.assertIn("T1595.002", dec_nmap.mitre_techniques)
 
-        # Sau khi đã quét Nmap, dù chỉ dò chậm 3 lần vào 'admin_duytien' cũng phải bị chặn!
+        # Sau khi đã quét Nmap, dù chỉ dò chậm 3 lần vào 'soc_admin' cũng phải bị chặn!
         dec_last = None
         for i in range(3):
             pw = _wazuh_payload(
-                "5760", 5, "sshd: Authentication failed.", attacker_ip, "admin_duytien",
-                f"Failed password for admin_duytien from {attacker_ip} port 5200{i} ssh2",
+                "5760", 5, "sshd: Authentication failed.", attacker_ip, "soc_admin",
+                f"Failed password for soc_admin from {attacker_ip} port 5200{i} ssh2",
                 self.base_ts + timedelta(seconds=5 + i * 3),
             )
             dec_last = correlator.evaluate_event(normalize_wazuh_alert(pw), pw)
@@ -273,14 +273,14 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
         # Quản trị viên gõ nhầm mật khẩu (2 lần Rule 5760 + lần 3 Rule 5763 level 10) vẫn được Anti-Lockout bảo vệ
         for i in range(2):
             pw = _wazuh_payload(
-                "5760", 5, "sshd: Authentication failed.", client_ip, "admin_duytien",
-                f"Failed password for admin_duytien from {client_ip} port 5300{i} ssh2",
+                "5760", 5, "sshd: Authentication failed.", client_ip, "soc_admin",
+                f"Failed password for soc_admin from {client_ip} port 5300{i} ssh2",
                 self.base_ts + timedelta(seconds=10 + i * 5),
             )
             correlator.evaluate_event(normalize_wazuh_alert(pw), pw)
         pw_5763 = _wazuh_payload(
-            "5763", 10, "sshd: brute force trying to get access to the system.", client_ip, "admin_duytien",
-            f"Failed password for admin_duytien from {client_ip} port 53009 ssh2",
+            "5763", 10, "sshd: brute force trying to get access to the system.", client_ip, "soc_admin",
+            f"Failed password for soc_admin from {client_ip} port 53009 ssh2",
             self.base_ts + timedelta(seconds=22),
         )
         dec_typo = correlator.evaluate_event(normalize_wazuh_alert(pw_5763), pw_5763)
