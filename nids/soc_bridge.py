@@ -273,7 +273,8 @@ class NidsSocBridge:
         self,
         iface: str,
         bpf_filter: str = "ip",
-        ignore_ports: tuple[int, ...] = (5000, 8501),
+        ignore_ports: tuple[int, ...] = (5000, 8000, 8501),
+        ignore_ips: Optional[set[str]] = None,
         callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> None:
         from scapy.all import AsyncSniffer
@@ -281,6 +282,11 @@ class NidsSocBridge:
         _ensure_scapy_layers()
         table = FlowTable()
         ignored = set(ignore_ports)
+        if ignore_ips is None:
+            coord_ip = os.getenv("WEBHOOK_HOST", "192.168.56.1").strip()
+            ignored_ips = {ip for ip in ("127.0.0.1", coord_ip) if ip and ip != "0.0.0.0"}
+        else:
+            ignored_ips = {ip.strip() for ip in ignore_ips if ip and ip.strip()}
 
         def _handle_flow(row_dict: Dict[str, Any], meta: Dict[str, Any]) -> None:
             payload = self.analyze_flow(row_dict, meta=meta)
@@ -292,6 +298,8 @@ class NidsSocBridge:
             if pinfo is None:
                 return
             if pinfo.src_port in ignored or pinfo.dst_port in ignored:
+                return
+            if ignored_ips and (pinfo.src_ip in ignored_ips or pinfo.dst_ip in ignored_ips):
                 return
             completed = table.ingest(pinfo)
             for row_dict, meta in completed:
@@ -324,6 +332,7 @@ def main() -> None:
     parser.add_argument("--token", type=str, default=None, help="Token X-SOC-Token (mặc định đọc WEBHOOK_AUTH_TOKEN)")
     parser.add_argument("--dry-run", action="store_true", help="Chỉ phân tích và in kết quả, không gửi HTTP")
     parser.add_argument("--insecure", action="store_true", help="Bỏ kiểm tra chứng chỉ TLS tự ký khi test Lab")
+    parser.add_argument("--include-coordinator-ip", action="store_true", help="Không bỏ qua lưu lượng từ/đến WEBHOOK_HOST khi bắt gói trực tiếp")
     args = parser.parse_args()
 
     bridge = NidsSocBridge()
@@ -334,8 +343,11 @@ def main() -> None:
             f"| {payload['src_ip']} -> {payload['dst_ip']}:{payload['dst_port']} | {payload['shap_explanation']['summary_vi']}"
         )
         if not args.dry_run:
-            resp = bridge.send_to_webhook(payload, webhook_url=args.webhook, auth_token=args.token, verify_tls=not args.insecure)
-            print(f"       -> Webhook HTTP {resp.status_code}")
+            try:
+                resp = bridge.send_to_webhook(payload, webhook_url=args.webhook, auth_token=args.token, verify_tls=not args.insecure)
+                print(f"       -> Webhook HTTP {resp.status_code}")
+            except Exception as exc:
+                print(f"       -> [CẢNH BÁO] Gửi Webhook thất bại (sniffer vẫn tiếp tục): {exc}")
 
     if args.csv:
         emitted = bridge.replay_csv(args.csv, default_src_ip=args.src_ip, default_dst_ip=args.dst_ip, max_rows=args.max_rows, callback=_emit)
@@ -345,7 +357,8 @@ def main() -> None:
         print(f"Tổng cảnh báo NIDS+TreeSHAP phát đi: {len(emitted)}")
     else:
         print(f"[*] Bắt gói trực tiếp trên '{args.live}' -> {args.webhook} (Ctrl+C để dừng)")
-        bridge.capture_live(args.live, callback=_emit)
+        live_ignore_ips = set() if args.include_coordinator_ip else None
+        bridge.capture_live(args.live, ignore_ips=live_ignore_ips, callback=_emit)
 
 
 if __name__ == "__main__":

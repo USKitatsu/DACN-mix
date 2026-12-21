@@ -254,6 +254,58 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
                 else:
                     os.environ["SOC_RUNS_DIR"] = orig_dir
 
+    def test_08_domain_shift_guard_http_curl_arp_poisoning(self):
+        """ARP_poisioning đơn lẻ trên HTTP/ICMP do lệch miền RT-IoT2022 -> DEFER_TO_LLM và giữ Anti-Lockout."""
+        correlator = KillChainCorrelator(window_sec=300.0)
+        client_ip = "198.51.100.90"
+
+        # 1. Luồng HTTP curl cổng 80 bị gắn nhầm ARP_poisioning (conf=0.871, burst=1) -> KHÔNG chặn, KHÔNG hủy Anti-Lockout
+        p_curl = self._pick_attack_payload("ARP_poisioning", src_ip=client_ip, burst=1)
+        p_curl["dst_port"] = 80
+        p_curl["proto"] = "tcp"
+        p_curl["service"] = "http"
+        p_curl["confidence"] = 0.871
+        dec_curl = correlator.evaluate_event(normalize_nids_alert(p_curl), p_curl)
+        self.assertEqual(dec_curl.route, "DEFER_TO_LLM")
+        self.assertFalse(dec_curl.should_block_ip)
+        self.assertIn("DOMAIN-SHIFT GUARD", dec_curl.reason)
+
+        # Quản trị viên gõ nhầm mật khẩu (2 lần Rule 5760 + lần 3 Rule 5763 level 10) vẫn được Anti-Lockout bảo vệ
+        for i in range(2):
+            pw = _wazuh_payload(
+                "5760", 5, "sshd: Authentication failed.", client_ip, "admin_duytien",
+                f"Failed password for admin_duytien from {client_ip} port 5300{i} ssh2",
+                self.base_ts + timedelta(seconds=10 + i * 5),
+            )
+            correlator.evaluate_event(normalize_wazuh_alert(pw), pw)
+        pw_5763 = _wazuh_payload(
+            "5763", 10, "sshd: brute force trying to get access to the system.", client_ip, "admin_duytien",
+            f"Failed password for admin_duytien from {client_ip} port 53009 ssh2",
+            self.base_ts + timedelta(seconds=22),
+        )
+        dec_typo = correlator.evaluate_event(normalize_wazuh_alert(pw_5763), pw_5763)
+        self.assertEqual(dec_typo.route, "DEFER_TO_LLM")
+        self.assertFalse(dec_typo.should_block_ip)
+        self.assertTrue(dec_typo.is_false_positive_protected)
+
+        # 2. ARP_poisioning thật (UDP/5353, dns, burst=3) vẫn phải FAST_BLOCK
+        p_real = self._pick_attack_payload("ARP_poisioning", src_ip="198.51.100.91", burst=3)
+        dec_real = correlator.evaluate_event(normalize_nids_alert(p_real), p_real)
+        self.assertEqual(dec_real.route, "FAST_BLOCK")
+        self.assertTrue(dec_real.should_block_ip)
+
+    def test_09_protected_ips_cover_both_lab_ips_and_dynamic_ssh_host(self):
+        """PolicyEngine phải từ chối chặn cả .20, .101, .1 và IP động từ SSH_HOST."""
+        from core.policy_engine import evaluate_action
+
+        for ip in ("192.168.56.1", "192.168.56.20", "192.168.56.101"):
+            dec = evaluate_action("block_ip", ip, {"verdict": "malicious_activity_likely"})
+            self.assertFalse(dec.allowed, f"PolicyEngine phải bảo vệ {ip}")
+
+        with patch.dict(os.environ, {"SSH_HOST": "192.168.56.222"}):
+            dec_dyn = evaluate_action("block_ip", "192.168.56.222", {"verdict": "malicious_activity_likely"})
+            self.assertFalse(dec_dyn.allowed, "PolicyEngine phải bảo vệ IP động SSH_HOST")
+
 
 if __name__ == "__main__":
     unittest.main()

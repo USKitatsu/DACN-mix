@@ -12,6 +12,24 @@ set -euo pipefail
 
 echo "[*] Bắt đầu thiết lập Lớp Phản Ứng Có Kiểm Soát (Guardrails) trên Lab Linux..."
 
+# 0. Tạo tài khoản đặc quyền tối thiểu agent_soc và admin mẫu nếu chưa tồn tại
+if ! id "agent_soc" >/dev/null 2>&1; then
+    useradd -m -s /bin/bash agent_soc
+    echo "[+] Đã tạo tài khoản agent_soc."
+fi
+mkdir -p /home/agent_soc/.ssh
+chown -R agent_soc:agent_soc /home/agent_soc/.ssh
+chmod 700 /home/agent_soc/.ssh
+
+if ! id "admin_duytien" >/dev/null 2>&1; then
+    useradd -m -s /bin/bash admin_duytien
+    usermod -aG sudo admin_duytien || true
+    mkdir -p /home/admin_duytien/.ssh
+    chown -R admin_duytien:admin_duytien /home/admin_duytien/.ssh
+    chmod 700 /home/admin_duytien/.ssh
+    echo "[+] Đã tạo tài khoản quản trị mẫu admin_duytien (nhóm sudo)."
+fi
+
 # 1. Tạo script kiểm soát chặn IP: /usr/local/sbin/soc-block-ip
 cat << 'EOF' > /usr/local/sbin/soc-block-ip
 #!/usr/bin/env bash
@@ -41,7 +59,10 @@ if ! is_valid_ipv4 "$IP"; then
 fi
 
 # Whitelist các IP sống còn trên máy ảo Linux (CẤM CHẶN TUYỆT ĐỐI)
-PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.101" "10.0.2.2" "192.168.56.254")
+PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.20" "192.168.56.101" "10.0.2.2" "192.168.56.254")
+for host_ip in $(hostname -I 2>/dev/null || true); do
+    PROTECTED_IPS+=("$host_ip")
+done
 for prot in "${PROTECTED_IPS[@]}"; do
     if [[ "$IP" == "$prot" ]]; then
         echo "SECURITY ERROR: IP '$IP' nằm trong Whitelist bảo vệ sống còn của máy chủ. Cấm chặn!" >&2
@@ -137,7 +158,10 @@ if [[ -n "$ATTACKER_IP" ]]; then
         exit 1
     fi
 
-    PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.101" "10.0.2.2" "192.168.56.254")
+    PROTECTED_IPS=("127.0.0.1" "192.168.56.1" "192.168.56.20" "192.168.56.101" "10.0.2.2" "192.168.56.254")
+    for host_ip in $(hostname -I 2>/dev/null || true); do
+        PROTECTED_IPS+=("$host_ip")
+    done
     for prot in "${PROTECTED_IPS[@]}"; do
         if [[ "$ATTACKER_IP" == "$prot" ]]; then
             echo "SECURITY ERROR: Cấm ngắt phiên SSH từ IP quản trị được bảo vệ '$ATTACKER_IP'." >&2

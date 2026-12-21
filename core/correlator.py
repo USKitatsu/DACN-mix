@@ -420,7 +420,11 @@ class KillChainCorrelator:
             # Truy ngược IP nguồn nếu event nội bộ (sudo / FIM) không mang srcip
             resolved_ip = src_ip
             user_ctx = self._user_to_ip.get(target_user)
-            if (not resolved_ip or resolved_ip == "192.168.56.101") and user_ctx:
+            local_server_ips = {"192.168.56.101", "192.168.56.20", "127.0.0.1"}
+            env_ssh_host = os.getenv("SSH_HOST", "").strip()
+            if env_ssh_host:
+                local_server_ips.add(env_ssh_host)
+            if (not resolved_ip or resolved_ip in local_server_ips) and user_ctx:
                 if (now_ts - user_ctx.get("ts", 0)) <= self.window_sec * 2:
                     resolved_ip = user_ctx.get("src_ip") or resolved_ip
 
@@ -450,8 +454,57 @@ class KillChainCorrelator:
                 confidence = float(nids_ctx.get("confidence") or 0.0)
                 burst_flows = max(1, int(nids_ctx.get("burst_flow_count") or 1))
                 mitre_ids = list(nids_ctx.get("mitre_id") or [])
+                dst_port = int(nids_ctx.get("dst_port") or 0)
+                proto = str(nids_ctx.get("proto") or "").lower()
+                service = str(nids_ctx.get("service") or "").lower()
                 shap_obj = nids_ctx.get("shap_explanation") if isinstance(nids_ctx.get("shap_explanation"), dict) else {}
                 shap_summary = str(shap_obj.get("summary_vi") or "")
+
+                # Domain-Shift Guard: mô hình RT-IoT2022 E2 huấn luyện trên lưu lượng cảm biến IoT
+                # có thể gắn nhầm ICMP/HTTP trên máy chủ Linux thành ARP_poisioning đơn lẻ.
+                is_arp_domain_shift_suspect = (
+                    pred_label == "ARP_poisioning"
+                    and (
+                        proto == "icmp"
+                        or (
+                            (dst_port in (80, 443, 8000, 8080, 8443) or service in ("http", "https", "ssl"))
+                            and confidence < 0.95
+                            and burst_flows < 3
+                        )
+                    )
+                )
+                if is_arp_domain_shift_suspect:
+                    if ip_state is not None:
+                        ip_state.nids_last_shap_summary = shap_summary
+                        ip_state.nids_last_seen = now_ts
+                        detail_txt = f"NIDS Domain-Shift Guard: {pred_label} trên {proto.upper()}/{dst_port} (conf={confidence:.2%}, burst={burst_flows})"
+                        if shap_summary:
+                            detail_txt += f" | {shap_summary[:140]}"
+                        ip_state.stage_history.append({
+                            "ts": now_ts,
+                            "stage": "Stage 0: Network Layer (Domain-Shift Guard)",
+                            "detail": detail_txt,
+                        })
+                    return CorrelationDecision(
+                        route="DEFER_TO_LLM",
+                        verdict_hint="suspicious_needs_more_data",
+                        severity="low",
+                        confidence="low",
+                        should_block_ip=False,
+                        recommended_actions=[
+                            f"Hậu kiểm luồng web/ICMP từ {resolved_ip} (nghi lệch miền RT-IoT2022 -> ARP_poisioning, KHÔNG chặn tự động)"
+                        ],
+                        kill_chain_stage=ip_state.kill_chain_stage if ip_state else 0,
+                        correlated_ip=resolved_ip,
+                        compromised_user=None,
+                        mitre_techniques=mitre_ids or ["T1557.002"],
+                        reason=(
+                            f"DOMAIN-SHIFT GUARD: Cảnh báo ARP_poisioning đơn lẻ trên {proto.upper()}/{dst_port} "
+                            f"(conf={confidence:.2%}, burst={burst_flows}) từ {resolved_ip}; "
+                            f"chuyển AI Tầng 2 hậu kiểm, giữ nguyên bảo vệ Anti-Lockout."
+                        ),
+                        timeline_summary=[s["detail"] for s in (ip_state.stage_history[-6:] if ip_state else [])],
+                    )
 
                 if ip_state is not None:
                     ip_state.nids_attack_labels.add(pred_label)

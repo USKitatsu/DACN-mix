@@ -21,7 +21,8 @@ DEFAULT_PROTECTED_IPS = {
     "127.0.0.1",
     "::1",
     "192.168.56.1",    # Host Windows (VirtualBox Host-Only Adapter)
-    "192.168.56.101",  # Target Lab Server Linux
+    "192.168.56.20",   # Target Lab Server Linux (Ubuntu-SentinelXDR clone)
+    "192.168.56.101",  # Target Lab Server Linux (Wazuh default)
     "10.0.2.2",        # VirtualBox NAT Gateway
     "192.168.56.254",  # Host-Only Subnet Gateway
 }
@@ -35,7 +36,7 @@ MAX_BLOCKS_PER_HOUR = int(os.getenv("MAX_BLOCKS_PER_HOUR", "50"))  # Mặc đị
 
 
 def load_protected_ips() -> set:
-    """Nạp danh sách IP bảo vệ từ biến môi trường hoặc dùng danh sách mặc định."""
+    """Nạp danh sách IP bảo vệ từ biến môi trường (bao gồm SSH_HOST/WEBHOOK_HOST) hoặc dùng danh sách mặc định."""
     custom = os.getenv("PROTECTED_IPS", "")
     ips = set(DEFAULT_PROTECTED_IPS)
     if custom:
@@ -43,6 +44,15 @@ def load_protected_ips() -> set:
             cleaned = item.strip()
             if cleaned:
                 ips.add(cleaned)
+    for env_key in ("SSH_HOST", "WEBHOOK_HOST"):
+        val = os.getenv(env_key, "").strip()
+        if not val or val == "0.0.0.0":
+            continue
+        try:
+            ipaddress.ip_address(val)
+            ips.add(val)
+        except ValueError:
+            continue
     return ips
 
 

@@ -75,7 +75,11 @@ MAX_PAYLOAD_BYTES = 65536  # 64 KB
 def _default_allowed_ips() -> set:
     env_raw = os.getenv("WEBHOOK_ALLOWED_IPS", "").strip()
     if env_raw:
-        return {item.strip() for item in env_raw.split(",") if item.strip()}
+        allowed = {item.strip() for item in env_raw.split(",") if item.strip()}
+        env_ssh = os.getenv("SSH_HOST", "").strip()
+        if env_ssh and env_ssh != "0.0.0.0":
+            allowed.add(env_ssh)
+        return allowed
     # Mặc định khóa chặt chỉ cho phép Loopback + Wazuh Manager (SSH_HOST / 192.168.56.101), chặn IP tấn công như Kali .10
     wazuh_ip = os.getenv("SSH_HOST", "192.168.56.101").strip()
     return {wazuh_ip} if wazuh_ip else {"192.168.56.101"}
