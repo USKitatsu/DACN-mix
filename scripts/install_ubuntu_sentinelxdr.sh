@@ -66,7 +66,6 @@ mkdir -p /etc/ssh/sshd_config.d
 cat << 'EOF' > /etc/ssh/sshd_config.d/99-sentinelxdr-lab.conf
 PasswordAuthentication yes
 PubkeyAuthentication yes
-KbdInteractiveAuthentication yes
 PermitRootLogin no
 EOF
 sshd -t
