@@ -589,7 +589,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "sourceTag": src_tag,
             "nidsShap": nids_shap_obj,
             "meta": f"{r.get('_file')} • Rule {rule_id} • {tool_count} tool calls • {r.get('elapsed_sec', 0)}s",
-            "sourceLabel": f"Phiên thật: runs/{r.get('_file')}",
+            "sourceLabel": f"Phiên: runs/{r.get('_file')}",
             "timeShort": started[11:19] if len(started) >= 19 else started,
             "toolCalls": tool_count,
             "aiTitle": "KẾT LUẬN VÒNG LẶP REACT ĐA BƯỚC",
@@ -610,7 +610,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "isBlocked": is_blk,
             "primaryBtnText": "Gỡ chặn UFW ngay" if is_blk else "Chặn UFW 15 phút",
             "secondaryBtnText": "Chạy lại ReAct Ollama",
-            "disclaimer": "Thực thi thật qua Policy Engine & /usr/local/sbin/soc-block-ip",
+            "disclaimer": "Thực thi qua Policy Engine & /usr/local/sbin/soc-block-ip",
             "rawAlert": alt,
         })
 
@@ -630,7 +630,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "sourceTag": "NIDS • XGBOOST+SHAP",
             "nidsShap": _pack_nids_shap(na),
             "meta": f"NIDS {na['id']} • {na['proto'].upper()} • burst={na['burst_flow_count']} • {na['received_at']}",
-            "sourceLabel": "Cảm biến thật: runs/nids_alerts.jsonl",
+            "sourceLabel": "Cảm biến: runs/nids_alerts.jsonl",
             "timeShort": na["received_at"][11:19] if len(na["received_at"]) >= 19 else na["received_at"],
             "toolCalls": 0,
             "aiTitle": "PHÁT HIỆN TẦNG MẠNG (XGBOOST E2 + EXACT TREESHAP)",
@@ -658,7 +658,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "isBlocked": is_blk,
             "primaryBtnText": "Gỡ chặn UFW ngay" if is_blk else "Chặn UFW 15 phút",
             "secondaryBtnText": "Chạy ReAct Ollama",
-            "disclaimer": "Thực thi thật qua Policy Engine & /usr/local/sbin/soc-block-ip",
+            "disclaimer": "Thực thi qua Policy Engine & /usr/local/sbin/soc-block-ip",
             "rawAlert": na["alert_obj"],
         })
 
@@ -678,14 +678,14 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "sourceTag": "XDR • CROSS-LAYER" if matched_nids else "SIEM • WAZUH",
             "nidsShap": _pack_nids_shap(matched_nids),
             "meta": f"Wazuh ID {a['wazuh_id'] or 'N/A'} • Rule {a['rule_id']} (Level {a['level']}) • {a['received_at']}",
-            "sourceLabel": "Cảnh báo thật: runs/wazuh_alerts.jsonl",
+            "sourceLabel": "Cảnh báo: runs/wazuh_alerts.jsonl",
             "timeShort": a["received_at"][11:19] if len(a["received_at"]) >= 19 else a["received_at"],
             "toolCalls": 0,
             "aiTitle": "CẢNH BÁO TỪ WAZUH SIEM (CHƯA CHẠY REACT)",
             "aiModelBadge": "Wazuh SIEM",
             "aiVerdictBadge": "Bấm 'Chạy ReAct Ollama' để điều tra",
             "aiVerdictClass": "bg-slate-700/40 text-slate-300 border-slate-500/40",
-            "aiSummary": f"Cảnh báo thật từ Wazuh: {a['description']} | Tài khoản: {a['user']} | IP: {src_ip}.",
+            "aiSummary": f"Cảnh báo từ Wazuh: {a['description']} | Tài khoản: {a['user']} | IP: {src_ip}.",
             "endpoint": a["endpoint"],
             "srcIp": src_ip,
             "ipLabel": "Đã chặn UFW" if is_blk else ("Whitelist" if is_protected_ip(src_ip)[0] else "Wazuh Event"),
@@ -701,7 +701,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "isBlocked": is_blk,
             "primaryBtnText": "Gỡ chặn UFW ngay" if is_blk else "Chặn UFW 15 phút",
             "secondaryBtnText": "Chạy ReAct Ollama",
-            "disclaimer": "Thực thi thật qua Policy Engine & /usr/local/sbin/soc-block-ip",
+            "disclaimer": "Thực thi qua Policy Engine & /usr/local/sbin/soc-block-ip",
             "rawAlert": a["alert_obj"],
         })
 
@@ -769,7 +769,7 @@ def _execute_ui_action(payload: dict) -> dict:
         if res.get("status") == "ok":
             save_active_block(target_ip, ttl_minutes=DEFAULT_BLOCK_TTL_MINUTES, reason="Chặn thủ công từ SOC Web Cockpit")
             record_audit_log("block_ip", target_ip, "SOC Web Cockpit (HITL)", dec, res, ver)
-            return {"ok": True, "message": f"Đã chặn thật IP {target_ip} trên UFW ({DEFAULT_BLOCK_TTL_MINUTES} phút)."}
+            return {"ok": True, "message": f"Đã chặn IP {target_ip} trên UFW ({DEFAULT_BLOCK_TTL_MINUTES} phút)."}
         return {"ok": False, "message": f"Lỗi UFW trên máy ảo Ubuntu: {res.get('error')}"}
 
     if action == "unblock_ip":
@@ -781,7 +781,7 @@ def _execute_ui_action(payload: dict) -> dict:
         if res.get("status") == "ok":
             remove_active_block(target_ip)
             record_audit_log("unblock_ip", target_ip, "SOC Web Cockpit (HITL)", dec, res, ver)
-            return {"ok": True, "message": f"Đã gỡ chặn thật IP {target_ip} khỏi UFW."}
+            return {"ok": True, "message": f"Đã gỡ chặn IP {target_ip} khỏi UFW."}
         return {"ok": False, "message": f"Lỗi gỡ chặn UFW trên máy ảo: {res.get('error')}"}
 
     if action == "investigate":

@@ -137,7 +137,7 @@
         <div class="flex items-center gap-2">
           <h1 class="text-xs md:text-sm font-bold tracking-tight text-white">SentinelXDR - Phòng thủ Đa tầng &amp; AI SOC Tự trị</h1>
           <span class="text-[9.5px] px-1.5 py-0.2 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 font-mono font-medium badge-pill">DUAL-AI XDR</span>
-          <span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-medium badge-pill">LIVE REAL DATA</span>
+          <span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-medium badge-pill">LIVE TELEMETRY</span>
         </div>
       </div>
     </div>
@@ -163,7 +163,7 @@
       </div>
       <span class="text-[10.5px] font-mono text-slate-300 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="ollama-status-pill">Ollama: ...</span>
       <span class="text-[10.5px] font-mono text-slate-400 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="last-sync-time">Cập nhật: --:--:--</span>
-      <button class="inline-flex items-center gap-1.5 bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-600/40 px-2.5 py-0.5 rounded text-[10.5px] font-medium transition cursor-pointer badge-pill ring-1 ring-rose-500" id="live-mode-toggle" title="Bật/tắt tự động làm mới dữ liệu thật mỗi 3 giây">
+      <button class="inline-flex items-center gap-1.5 bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-600/40 px-2.5 py-0.5 rounded text-[10.5px] font-medium transition cursor-pointer badge-pill ring-1 ring-rose-500" id="live-mode-toggle" title="Bật/tắt tự động làm mới dữ liệu mỗi 3 giây">
         <span id="live-dot" class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0 self-center"></span>
         <span id="live-mode-label" class="leading-none self-center">Trực ca (3s): BẬT</span>
       </button>
@@ -179,14 +179,14 @@
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-slate-500">
       <div>
         <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Phiên điều tra ReAct</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap" id="stat-react-sub">Dữ liệu thật từ runs/</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap" id="stat-react-sub">Nguồn: runs/</p>
       </div>
       <span class="text-xl font-bold text-white tracking-tight font-mono ml-2" id="stat-incidents">00</span>
     </div>
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-rose-500/50">
       <div>
         <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Nghiêm trọng cao</p>
-        <p class="text-[10px] text-rose-400 font-medium whitespace-nowrap">High / Critical thực tế</p>
+        <p class="text-[10px] text-rose-400 font-medium whitespace-nowrap">Mức Cao / Nghiêm trọng</p>
       </div>
       <span class="text-xl font-bold text-rose-500 tracking-tight font-mono glow-red ml-2" id="stat-high">00</span>
     </div>
@@ -213,7 +213,7 @@
     <section class="lg:col-span-4 xl:col-span-4 bg-soc-card border border-soc-border rounded-lg overflow-hidden flex flex-col h-full shadow-sm">
       <div class="px-3 py-2 border-b border-soc-border flex items-center justify-between bg-soc-surface/60 flex-shrink-0">
         <div class="flex items-center gap-2 whitespace-nowrap shrink-0">
-          <h2 class="text-xs font-semibold text-white tracking-wide">Hàng đợi sự cố thực tế</h2>
+          <h2 class="text-xs font-semibold text-white tracking-wide">Hàng đợi sự cố</h2>
           <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
         </div>
         <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-soc-surface border border-soc-border text-slate-400 badge-pill" id="queue-count-badge">0 bản ghi</span>
@@ -230,7 +230,7 @@
     <section class="lg:col-span-8 xl:col-span-8 bg-soc-card border border-soc-border rounded-lg p-3 flex flex-col h-full shadow-sm overflow-hidden">
 
       <div class="flex items-center justify-between pb-1.5 border-b border-soc-border flex-shrink-0">
-        <h2 class="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider whitespace-nowrap">Chi tiết điều tra ReAct &amp; Phản ứng thực tế</h2>
+        <h2 class="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider whitespace-nowrap">Chi tiết điều tra ReAct &amp; Phản ứng</h2>
         <span class="text-[10px] font-mono text-slate-400 bg-soc-surface px-2 py-0.5 rounded border border-soc-border badge-pill" id="detail-source-badge">
           Nguồn: Wazuh SIEM + Local Ollama ReAct
         </span>
@@ -309,7 +309,7 @@
           <div class="min-h-0 flex-1 flex flex-col overflow-hidden">
             <h4 class="text-[10.5px] font-semibold text-slate-300 flex items-center gap-1.5 mb-1 whitespace-nowrap flex-shrink-0">
               <svg class="w-3.5 h-3.5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path></svg>
-              <span id="timeline-heading">Vòng lặp ReAct đa bước &amp; Bằng chứng thực tế</span>
+              <span id="timeline-heading">Vòng lặp ReAct đa bước &amp; Bằng chứng</span>
             </h4>
             <ol class="relative border-l border-soc-border ml-2 space-y-1.5 text-xs overflow-y-auto flex-1 pr-1" id="timeline-list"></ol>
           </div>
@@ -317,7 +317,7 @@
           <div class="flex-shrink-0">
             <div class="flex items-center justify-between text-[9.5px] font-mono text-slate-400 bg-soc-surface px-2.5 py-0.5 rounded-t border-t border-x border-soc-border whitespace-nowrap">
               <span>Trích xuất Raw Syslog / Wazuh full_log</span>
-              <span class="text-[9px] text-emerald-400 badge-pill">Dữ liệu thật</span>
+              <span class="text-[9px] text-emerald-400 badge-pill">Raw Syslog</span>
             </div>
             <pre class="bg-black/60 p-1.5 rounded-b border border-soc-border font-mono text-[10.5px] text-rose-300/90 overflow-x-auto whitespace-nowrap select-text"><code id="raw-log-block">--</code></pre>
           </div>
@@ -347,7 +347,7 @@
               </button>
             </div>
             <p class="text-[9px] text-slate-400 text-center italic whitespace-nowrap truncate" id="response-disclaimer">
-              Thẩm định Policy Engine &amp; thực thi thật qua /usr/local/sbin/soc-block-ip
+              Thẩm định Policy Engine &amp; thực thi qua /usr/local/sbin/soc-block-ip
             </p>
           </div>
         </div>
@@ -366,8 +366,8 @@
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80"></span>
         </div>
         <span class="text-[11.5px] font-bold text-white font-mono flex items-center gap-2 terminal-title-text">
-          Wazuh &amp; Audit Real Log Stream / Live SOC Terminal
-          <span class="text-[9px] px-1.5 py-0.2 rounded bg-soc-surface text-emerald-400 border border-emerald-500/30 font-normal badge-pill">REAL LOGS ONLY</span>
+          Wazuh, NIDS &amp; Audit Log Stream / Live SOC Terminal
+          <span class="text-[9px] px-1.5 py-0.2 rounded bg-soc-surface text-emerald-400 border border-emerald-500/30 font-normal badge-pill">LIVE STREAM</span>
         </span>
       </div>
 
@@ -406,12 +406,12 @@
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>soc-filter&gt;
         </span>
         <div class="relative flex-1 max-w-md">
-          <input id="terminal-grep-input" type="text" placeholder="Lọc dòng log thật theo IP, Rule, sudo, block_ip..." class="w-full bg-soc-surface/80 border border-soc-border rounded px-2 py-0.5 text-[10.5px] text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-soc-accentBlue">
+          <input id="terminal-grep-input" type="text" placeholder="Lọc dòng log theo IP, Rule, sudo, block_ip..." class="w-full bg-soc-surface/80 border border-soc-border rounded px-2 py-0.5 text-[10.5px] text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-soc-accentBlue">
         </div>
       </div>
       <div class="flex items-center gap-3 text-slate-400 text-[9.5px] shrink-0 whitespace-nowrap">
         <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Thứ tự: <span class="text-blue-400 font-bold">Mới nhất trên đầu</span></span>
-        <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Hiển thị: <span class="text-emerald-400 font-bold" id="log-counter">0</span> dòng thật</span>
+        <span class="px-1.5 py-0.2 rounded bg-soc-surface border border-soc-border text-slate-300">Hiển thị: <span class="text-emerald-400 font-bold" id="log-counter">0</span> dòng</span>
         <span class="hidden sm:inline text-slate-500">Phóng to: <kbd class="text-slate-300 bg-slate-800 px-1 rounded text-[8.5px]">F</kbd> • Thu nhỏ: <kbd class="text-slate-300 bg-slate-800 px-1 rounded text-[8.5px]">Esc</kbd></span>
       </div>
     </div>
@@ -497,8 +497,8 @@
     document.getElementById('last-sync-time').textContent = `Cập nhật: ${st.synced_at || '--:--:--'}`;
     document.getElementById('stat-incidents').textContent = pad2(stats.react_runs_count);
     document.getElementById('stat-react-sub').textContent = stats.avg_tool_calls > 0
-      ? `TB ${stats.avg_tool_calls} tool/ca (ReAct thật)`
-      : 'Dữ liệu thật từ runs/';
+      ? `TB ${stats.avg_tool_calls} tool/ca (ReAct)`
+      : 'Nguồn: runs/';
     document.getElementById('stat-high').textContent = pad2(stats.high_severity_count);
     document.getElementById('stat-blocked').textContent = pad2(stats.active_blocks_count);
     const wCnt = Number(stats.wazuh_alerts_count || 0);
@@ -518,14 +518,14 @@
       return hay.includes(q);
     });
 
-    document.getElementById('queue-count-badge').textContent = `${filtered.length} bản ghi thật`;
+    document.getElementById('queue-count-badge').textContent = `${filtered.length} bản ghi`;
     container.innerHTML = '';
 
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = "text-xs text-slate-400 text-center py-8 px-3 font-mono";
       empty.textContent = all.length === 0
-        ? "Chưa có sự cố thực tế trong runs/. Hãy chạy cli.py demo --mode live-vm hoặc cli.py listen."
+        ? "Chưa có sự cố trong runs/. Hãy chạy cli.py replay-xdr hoặc cli.py listen."
         : "Không tìm thấy sự cố khớp từ khóa lọc.";
       container.appendChild(empty);
       return;
@@ -649,7 +649,7 @@
 
     document.getElementById('timeline-heading').textContent = data.toolCalls > 0
       ? `Vòng lặp ReAct đa bước (${data.toolCalls} công cụ đã gọi) & Bằng chứng`
-      : 'Dòng thời gian sự kiện thực tế';
+      : 'Dòng thời gian sự kiện';
 
     const timelineOl = document.getElementById('timeline-list');
     timelineOl.innerHTML = '';
@@ -750,7 +750,7 @@
     if (visibleCount === 0) {
       const empty = document.createElement('div');
       empty.className = 'text-slate-400 text-center italic py-3';
-      empty.textContent = '[Không có dòng log thật khớp bộ lọc hiện tại]';
+      empty.textContent = '[Không có dòng log khớp bộ lọc hiện tại]';
       terminal.appendChild(empty);
     }
     document.getElementById('log-counter').textContent = `${visibleCount}`;
@@ -773,7 +773,7 @@
       if (!resp.ok) return;
       const fresh = await resp.json();
       renderAll(fresh);
-      if (!silent) showNotification('ĐÃ ĐỒNG BỘ', 'Đã cập nhật dữ liệu thật mới nhất từ thư mục runs/.', true);
+      if (!silent) showNotification('ĐÃ ĐỒNG BỘ', 'Đã cập nhật dữ liệu mới nhất từ thư mục runs/.', true);
     } catch (e) {
       if (!silent) showNotification('LỖI KẾT NỐI', 'Không kết nối được backend nội bộ.', false);
     }
@@ -784,12 +784,12 @@
     const inc = (CURRENT_STATE.incidents || []).find(i => i.id === SELECTED_ID);
     if (!inc) return;
     if (!window.__SOC_API_BASE__) {
-      showNotification('CHƯA KẾT NỐI API', 'Khởi chạy qua Streamlit để kích hoạt hành động thật.', false);
+      showNotification('CHƯA KẾT NỐI API', 'Khởi chạy qua Streamlit để kích hoạt hành động.', false);
       return;
     }
 
     ACTION_BUSY = true;
-    showNotification('ĐANG THỰC THI THẬT...', actionName === 'investigate'
+    showNotification('ĐANG THỰC THI...', actionName === 'investigate'
       ? 'Đang chạy vòng lặp ReAct đa bước trên Local Ollama (qwen3:4b)... (~60–80s)'
       : `Đang gọi Policy Engine & thực thi ${actionName} cho ${inc.srcIp}...`, true);
 
@@ -832,7 +832,7 @@
     btn.classList.toggle('ring-rose-500', LIVE_POLLING);
     document.getElementById('live-mode-label').textContent = LIVE_POLLING ? 'Trực ca (3s): BẬT' : 'Trực ca (3s): TẮT';
     document.getElementById('live-dot').classList.toggle('animate-pulse', LIVE_POLLING);
-    showNotification('CHẾ ĐỘ TRỰC CA', LIVE_POLLING ? 'Đã BẬT đồng bộ dữ liệu thật mỗi 3 giây.' : 'Đã TẠM DỪNG tự đồng bộ.', LIVE_POLLING);
+    showNotification('CHẾ ĐỘ TRỰC CA', LIVE_POLLING ? 'Đã BẬT đồng bộ dữ liệu mỗi 3 giây.' : 'Đã TẠM DỪNG tự đồng bộ.', LIVE_POLLING);
   });
 
   document.getElementById('quick-search-input').addEventListener('input', () => renderIncidentQueue(CURRENT_STATE));
