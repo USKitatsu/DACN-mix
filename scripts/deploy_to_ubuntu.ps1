@@ -69,13 +69,20 @@ $knownDir = Split-Path -Parent $KnownHostsPath
 if (-not (Test-Path $knownDir)) {
     New-Item -ItemType Directory -Force -Path $knownDir | Out-Null
 }
-$scanLines = & ssh-keyscan -t ed25519,rsa $SshHost 2>$null
-if (-not $scanLines) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $scanLines = @(cmd /c "ssh-keyscan -t ed25519,rsa $SshHost 2>nul" | Where-Object { $_ -and -not $_.TrimStart().StartsWith("#") })
+}
+finally {
+    $ErrorActionPreference = $prevEap
+}
+if (-not $scanLines -or $scanLines.Count -eq 0) {
     throw "ssh-keyscan returned no keys for $SshHost."
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($KnownHostsPath, (($scanLines -join "`n") + "`n"), $utf8NoBom)
-Write-Host "[+] Host key pinned cleanly (ASCII UTF-8 no BOM)." -ForegroundColor Green
+Write-Host "[+] Host key pinned cleanly ($($scanLines.Count) key(s), ASCII UTF-8 no BOM)." -ForegroundColor Green
 
 # 3. Stage temporary bundle with LF line endings for shell scripts
 Write-Host "[*] 3/4. Staging deployment bundle and copying via SCP..." -ForegroundColor Cyan
@@ -104,16 +111,40 @@ try {
     Copy-Item -Path (Join-Path $RepoRoot "nids\models\rt_iot2022\*") -Destination $NidsModelDst -Recurse -Force
 
     # Prepare clean remote target and SCP
-    & ssh -o "UserKnownHostsFile=$KnownHostsPath" -o "StrictHostKeyChecking=yes" "${UbuntuUser}@${SshHost}" "rm -rf /tmp/sentinelxdr_bundle && mkdir -p /tmp/sentinelxdr_bundle"
-    if ($LASTEXITCODE -ne 0) { throw "SSH mkdir failed." }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & ssh -o "UserKnownHostsFile=$KnownHostsPath" -o "StrictHostKeyChecking=yes" "${UbuntuUser}@${SshHost}" "rm -rf /tmp/sentinelxdr_bundle && mkdir -p /tmp/sentinelxdr_bundle"
+        $rc = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($rc -ne 0) { throw "SSH mkdir failed (exit $rc)." }
 
     $bundleItems = @(Get-ChildItem -Path $BundleDir -Force | ForEach-Object { $_.FullName })
-    & scp -r -o "UserKnownHostsFile=$KnownHostsPath" -o "StrictHostKeyChecking=yes" $bundleItems "${UbuntuUser}@${SshHost}:/tmp/sentinelxdr_bundle/"
-    if ($LASTEXITCODE -ne 0) { throw "SCP upload failed." }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & scp -r -o "UserKnownHostsFile=$KnownHostsPath" -o "StrictHostKeyChecking=yes" $bundleItems "${UbuntuUser}@${SshHost}:/tmp/sentinelxdr_bundle/"
+        $rc = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($rc -ne 0) { throw "SCP upload failed (exit $rc)." }
 
     Write-Host "[*] 4/4. Running remote installer (enter sudo password for '$UbuntuUser' if prompted)..." -ForegroundColor Cyan
-    & ssh -t -o "UserKnownHostsFile=$KnownHostsPath" -o "StrictHostKeyChecking=yes" "${UbuntuUser}@${SshHost}" "sudo bash /tmp/sentinelxdr_bundle/install_ubuntu_sentinelxdr.sh $WebhookHost $WebhookPort /tmp/sentinelxdr_bundle"
-    if ($LASTEXITCODE -ne 0) { throw "Remote installer exited with code $LASTEXITCODE." }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & ssh -t -o "UserKnownHostsFile=$KnownHostsPath" -o "StrictHostKeyChecking=yes" "${UbuntuUser}@${SshHost}" "sudo bash /tmp/sentinelxdr_bundle/install_ubuntu_sentinelxdr.sh $WebhookHost $WebhookPort /tmp/sentinelxdr_bundle"
+        $rc = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($rc -ne 0) { throw "Remote installer exited with code $rc." }
 }
 finally {
     if (Test-Path $BundleDir) {
@@ -126,8 +157,16 @@ Write-Host "[*] Verifying passwordless SSH Forensics (agent_soc -> $SshHost)..."
 $VenvPy = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 Push-Location $RepoRoot
 try {
-    & $VenvPy -c "from telemetry.read_logs import run_fixed_command; out, err = run_fixed_command('sudo -n /usr/sbin/ufw status'); print(out.strip()); print('ERR:', err.strip()) if err.strip() else None"
-    if ($LASTEXITCODE -ne 0) { throw "SSH verification failed." }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $VenvPy -c "from telemetry.read_logs import run_fixed_command; out, err = run_fixed_command('sudo -n /usr/sbin/ufw status'); print(out.strip()); print('ERR:', err.strip()) if err.strip() else None"
+        $rc = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prevEap
+    }
+    if ($rc -ne 0) { throw "SSH verification failed (exit $rc)." }
 }
 finally {
     Pop-Location
