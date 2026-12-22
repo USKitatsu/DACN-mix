@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -259,9 +260,9 @@ class NidsSocBridge:
         force_emit: bool = False,
         callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> list[Dict[str, Any]]:
-        flows, _ = extract_flows_from_pcap(pcap_path)
+        flows = extract_flows_from_pcap(str(pcap_path))
         emitted: list[Dict[str, Any]] = []
-        for row_dict, meta in flows:
+        for meta, row_dict in flows:
             payload = self.analyze_flow(row_dict, meta=meta, force_emit=force_emit)
             if payload is not None:
                 emitted.append(payload)
@@ -280,8 +281,9 @@ class NidsSocBridge:
         from scapy.all import AsyncSniffer
 
         _ensure_scapy_layers()
-        table = FlowTable()
         ignored = set(ignore_ports)
+        table = FlowTable(ignore_ports=ignored)
+        table_lock = threading.Lock()
         if ignore_ips is None:
             coord_ip = os.getenv("WEBHOOK_HOST", "192.168.56.1").strip()
             ignored_ips = {ip for ip in ("127.0.0.1", coord_ip) if ip and ip != "0.0.0.0"}
@@ -301,8 +303,9 @@ class NidsSocBridge:
                 return
             if ignored_ips and (pinfo.src_ip in ignored_ips or pinfo.dst_ip in ignored_ips):
                 return
-            completed = table.ingest(pinfo)
-            for row_dict, meta in completed:
+            with table_lock:
+                completed = table.ingest_packet(pinfo)
+            for meta, row_dict in completed:
                 _handle_flow(row_dict, meta)
 
         sniffer = AsyncSniffer(iface=iface, filter=bpf_filter, prn=_on_pkt, store=False)
@@ -310,7 +313,9 @@ class NidsSocBridge:
         try:
             while True:
                 time.sleep(1.0)
-                for row_dict, meta in table.flush_expired():
+                with table_lock:
+                    expired = table.flush_expired(time.time())
+                for meta, row_dict in expired:
                     _handle_flow(row_dict, meta)
         except KeyboardInterrupt:
             sniffer.stop()

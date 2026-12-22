@@ -121,6 +121,15 @@ if ! dpkg -s wazuh-manager >/dev/null 2>&1; then
     apt-get clean
 fi
 
+# Tat vulnerability-detection de tranh tai kho CVE 4.2GB lam day o dia VM
+python3 -c '
+import re, pathlib
+p = pathlib.Path("/var/ossec/etc/ossec.conf")
+t = p.read_text(encoding="utf-8")
+t2 = re.sub(r"(<vulnerability-detection>.*?)<enabled>yes</enabled>", r"\1<enabled>no</enabled>", t, flags=re.S)
+p.write_text(t2, encoding="utf-8")
+' || true
+rm -rf /var/ossec/tmp/* /var/ossec/queue/vd* || true
 systemctl enable --now wazuh-manager
 
 # 6. Copy TLS public cert va cau hinh Wazuh Integration -> HTTPS Webhook Windows
@@ -143,7 +152,7 @@ rm -rf /root/.cache/pip /tmp/pip-* /opt/sentinelxdr/.venv
 
 python3 -m venv /opt/sentinelxdr/.venv
 /opt/sentinelxdr/.venv/bin/pip install --no-cache-dir -q --upgrade pip
-/opt/sentinelxdr/.venv/bin/pip install --no-cache-dir -q numpy pandas xgboost-cpu scapy httpx
+/opt/sentinelxdr/.venv/bin/pip install --no-cache-dir -q numpy pandas xgboost-cpu scapy httpx joblib
 
 printf '%s' "$WEBHOOK_TOKEN" > /opt/sentinelxdr/webhook_token
 chown root:root /opt/sentinelxdr/webhook_token

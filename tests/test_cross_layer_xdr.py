@@ -306,6 +306,39 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
             dec_dyn = evaluate_action("block_ip", "192.168.56.222", {"verdict": "malicious_activity_likely"})
             self.assertFalse(dec_dyn.allowed, "PolicyEngine phải bảo vệ IP động SSH_HOST")
 
+    def test_10_flow_table_ingest_flush_order_matches_soc_bridge(self):
+        """Kiểm chứng FlowTable.ingest_packet / flush_expired(now_ts) khớp đúng tuple (meta, features) với soc_bridge."""
+        from nids.flow_extractor import FlowTable, PacketInfo
+
+        table = FlowTable(idle_timeout=1.5, ignore_ports={5000, 8000, 8501})
+        pkt = PacketInfo(
+            ts=100.0,
+            src_ip="192.168.56.10",
+            dst_ip="192.168.56.20",
+            src_port=54321,
+            dst_port=21,
+            proto="tcp",
+            header_len=20,
+            payload_len=120,
+            syn_flag=1,
+            fin_flag=0,
+            rst_flag=0,
+            window=65535,
+        )
+        self.assertEqual(table.ingest_packet(pkt), [])
+        expired = table.flush_expired(103.0)
+        self.assertEqual(len(expired), 1)
+        meta, row_dict = expired[0]
+        self.assertEqual(meta["src_ip"], "192.168.56.10")
+        self.assertEqual(meta["dst_port"], 21)
+        self.assertIn("fwd_pkts_payload.min", row_dict)
+
+        bridge = NidsSocBridge(engine=self.engine, min_confidence=0.0, debounce_sec=0.0)
+        payload = bridge.analyze_flow(row_dict, meta=meta, force_emit=True, now_ts=103.0)
+        if payload is not None:
+            valid, msg = validate_nids_payload_schema(payload)
+            self.assertTrue(valid, msg)
+
 
 if __name__ == "__main__":
     unittest.main()
