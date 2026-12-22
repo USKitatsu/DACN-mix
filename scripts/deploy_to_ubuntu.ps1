@@ -71,14 +71,34 @@ if (-not (Test-Path $knownDir)) {
 }
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
+$scanLines = @()
 try {
-    $scanLines = @(cmd /c "ssh-keyscan -t ed25519,rsa $SshHost 2>nul" | Where-Object { $_ -and -not $_.TrimStart().StartsWith("#") })
+    foreach ($kt in @("ed25519", "rsa")) {
+        $rawOut = @(& ssh-keyscan -T 5 -t $kt $SshHost 2>$null)
+        foreach ($ln in $rawOut) {
+            if ($ln -and ($ln -is [string])) {
+                $t = $ln.Trim()
+                if ($t -and -not $t.StartsWith("#")) {
+                    $scanLines += $t
+                }
+            }
+        }
+    }
+    if ($scanLines.Count -eq 0) {
+        $VenvPyScan = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+        $pyOut = @(& $VenvPyScan -c "import paramiko, sys; h = sys.argv[1]; t = paramiko.Transport((h, 22)); t.connect(); k = t.get_remote_server_key(); print(f'{h} {k.get_name()} {k.get_base64()}'); t.close()" $SshHost 2>$null)
+        foreach ($ln in $pyOut) {
+            if ($ln -and ($ln -is [string]) -and $ln.Trim().StartsWith($SshHost)) {
+                $scanLines += $ln.Trim()
+            }
+        }
+    }
 }
 finally {
     $ErrorActionPreference = $prevEap
 }
 if (-not $scanLines -or $scanLines.Count -eq 0) {
-    throw "ssh-keyscan returned no keys for $SshHost."
+    throw "Could not retrieve SSH host key from $SshHost."
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($KnownHostsPath, (($scanLines -join "`n") + "`n"), $utf8NoBom)
