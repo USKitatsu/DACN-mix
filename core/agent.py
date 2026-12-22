@@ -213,13 +213,36 @@ def _normalize_conclusion(c: dict) -> dict:
     }
     if out.get("verdict") in verdict_map:
         out["verdict"] = verdict_map[out["verdict"]]
+    elif isinstance(out.get("verdict"), str) and out["verdict"] not in VERDICTS:
+        v_low = out["verdict"]
+        if any(k in v_low for k in ("benign", "legit", "safe", "normal", "authorized", "trusted", "false_positive", "an toàn", "hợp lệ", "bình thường", "tin cậy")):
+            out["verdict"] = "benign_likely"
+        elif any(k in v_low for k in ("malic", "attack", "intrusion", "compromise", "brute", "dos", "ddos", "exploit", "true_positive", "tấn công", "nguy hiểm", "xâm nhập", "độc hại")):
+            out["verdict"] = "malicious_activity_likely"
+        elif any(k in v_low for k in ("suspic", "need", "more", "investigat", "review", "gray", "nghi ngờ", "khả nghi", "cần xác minh")):
+            out["verdict"] = "suspicious_needs_more_data"
+        elif any(k in v_low for k in ("insufficient", "unknown", "inconclusive", "thiếu dữ liệu", "không đủ")):
+            out["verdict"] = "insufficient_data"
     sev_map = {
         "warn": "medium",
         "warning": "medium",
         "none": "info",
+        "thấp": "low",
+        "trung bình": "medium",
+        "cao": "high",
+        "nghiêm trọng": "critical",
+        "khẩn cấp": "critical",
+        "thông tin": "info",
     }
     if out.get("severity") in sev_map:
         out["severity"] = sev_map[out["severity"]]
+    conf_map = {
+        "thấp": "low",
+        "trung bình": "medium",
+        "cao": "high",
+    }
+    if out.get("confidence") in conf_map:
+        out["confidence"] = conf_map[out["confidence"]]
     for k in ("evidence", "missing_data", "recommended_actions"):
         val = out.get(k)
         if val is None:
@@ -235,11 +258,11 @@ def _normalize_conclusion(c: dict) -> dict:
 
 def validate_conclusion(c):
     if c.get("verdict") not in VERDICTS:
-        return "invalid verdict"
+        return f"invalid verdict '{c.get('verdict')}'; allowed: {sorted(VERDICTS)}"
     if c.get("severity") not in SEVERITIES:
-        return "invalid severity"
+        return f"invalid severity '{c.get('severity')}'; allowed: {sorted(SEVERITIES)}"
     if c.get("confidence") not in CONFIDENCES:
-        return "invalid confidence"
+        return f"invalid confidence '{c.get('confidence')}'; allowed: {sorted(CONFIDENCES)}"
     for k in ("summary", "evidence", "missing_data", "recommended_actions"):
         if k not in c:
             return f"missing field {k}"

@@ -339,6 +339,33 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
             valid, msg = validate_nids_payload_schema(payload)
             self.assertTrue(valid, msg)
 
+    def test_11_agent_conclusion_normalizes_qwen3_verdict_variants(self):
+        """Kiểm chứng bộ chuẩn hóa kết luận nhận đúng các biến thể verdict/severity/confidence tiếng Anh & Việt của qwen3:4b."""
+        cases = [
+            ("likely_benign", "thấp", "cao", "benign_likely", "low", "high"),
+            ("an toàn", "info", "trung bình", "benign_likely", "info", "medium"),
+            ("tấn công mạng", "cao", "high", "malicious_activity_likely", "high", "high"),
+            ("cần xác minh thêm", "trung bình", "thấp", "suspicious_needs_more_data", "medium", "low"),
+        ]
+        for raw_v, raw_s, raw_c, exp_v, exp_s, exp_c in cases:
+            norm = agent._normalize_conclusion({
+                "action": "conclude",
+                "verdict": raw_v,
+                "severity": raw_s,
+                "confidence": raw_c,
+                "summary": "ok",
+                "evidence": [],
+                "missing_data": [],
+                "recommended_actions": [],
+            })
+            self.assertIsNone(agent.validate_conclusion(norm))
+            self.assertEqual(norm["verdict"], exp_v)
+            self.assertEqual(norm["severity"], exp_s)
+            self.assertEqual(norm["confidence"], exp_c)
+
+        bad_err = agent.validate_conclusion({"verdict": "weird_label", "severity": "low", "confidence": "low", "summary": "x", "evidence": [], "missing_data": [], "recommended_actions": []})
+        self.assertIn("allowed:", bad_err)
+
 
 if __name__ == "__main__":
     unittest.main()
