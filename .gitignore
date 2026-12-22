@@ -32,6 +32,7 @@ runs/*.db-*
 
 # Dữ liệu nội bộ Agent, Scratch & Tài liệu cá nhân cục bộ (KHÔNG COMMIT LÊN GITHUB)
 .agents/
+AGENTS.md
 scratch/
 .chrome_temp_check/
 docs/DEMO_VIDEO_GUIDE.md
@@ -40,11 +41,10 @@ docs/DEMO_VIDEO_GUIDE.md
 *.jpeg
 screenshot*
 
-# Video quay thô & báo cáo Word cục bộ (chỉ giữ duy nhất video demo cuối)
+# Video quay thô & báo cáo Word cục bộ
 *.mp4
 *.mkv
 *.mov
-!video/SOC_Agent_Demo_Edited.mp4
 *.docx
 ~$*.docx
 

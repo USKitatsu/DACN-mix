@@ -72,7 +72,7 @@ Lưu lượng mạng (Nmap, hping3, ARP MITM)       Nhật ký máy chủ (auth.
 - Hạn chế giữ nguyên trung thực: ca biên `E3_ADMIN_EXTREME_TYPO_12X` (quản trị viên gõ sai 12 lần trong 5 phút, vượt trần an toàn `10` lần) vẫn tạm chặn 15 phút để phòng ngừa dò chậm mạo danh.
 
 ### 2.3. Kiểm thử tự động & an toàn mã nguồn
-- Unit & Integration tests (`tests/`): **100/100 PASS** (gồm 9 bài tích hợp xuyên tầng `tests/test_cross_layer_xdr.py`, Domain-Shift Guard và Dynamic Protected IPs).
+- Unit & Integration tests (`tests/`): **102/102 PASS** (gồm 11 bài tích hợp xuyên tầng `tests/test_cross_layer_xdr.py`, Domain-Shift Guard và Dynamic Protected IPs).
 - Quy tắc phát hiện (`tests/test_detection_rules.py`): **11 PASS, 0 FAIL**.
 - Kiểm toán rò rỉ bí mật (`scripts/security_audit.py`): **100% an toàn (`0` rò rỉ)**.
 
@@ -118,7 +118,7 @@ Mở trình duyệt tại `http://localhost:8501`. *(Chế độ này chạy th�
 - `telemetry/`: 7 công cụ chỉ đọc Zero-Trust (gồm `query_nids_shap_flows`) và wrapper SSH/UFW.
 - `app.py` & `index.html`: giao diện giám sát hợp nhất `SentinelXDR Cockpit`.
 - `scripts/`: kịch bản thiết lập Guardrails, tích hợp Wazuh, tạo TLS, kiểm toán bảo mật và đối chứng 26 kịch bản.
-- `tests/`: bộ kiểm thử tự động 100 bài.
+- `tests/`: bộ kiểm thử tự động 102 bài.
 
 ---
 

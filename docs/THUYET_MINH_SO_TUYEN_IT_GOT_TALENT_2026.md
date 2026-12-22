@@ -91,7 +91,7 @@ flowchart TD
 - *Lưu ý phương pháp:* Bộ đối chứng 26 kịch bản trên chạy mã nguồn thật của Tầng 0 (XGBoost E2 + TreeSHAP thật trên mẫu `rt_test_sample_100.csv`) và Tầng 1 (`KillChainCorrelator` + `PolicyEngine`, UFW `test_mode`). Playbook cố định là mô phỏng quy tắc tĩnh Wazuh.
 
 ### 3.3. Kiểm thử tự động & Kiểm toán bảo mật mã nguồn
-- **Bộ kiểm thử tự động (`tests/`):** **98/98 bài unit & integration test PASS** (gồm 91 bài gốc + 7 bài kiểm thử xuyên tầng `tests/test_cross_layer_xdr.py`) và **11/11 PASS** quy tắc phát hiện (`tests/test_detection_rules.py`).
+- **Bộ kiểm thử tự động (`tests/`):** **102/102 bài unit & integration test PASS** (gồm 91 bài gốc + 11 bài kiểm thử xuyên tầng `tests/test_cross_layer_xdr.py`) và **11/11 PASS** quy tắc phát hiện (`tests/test_detection_rules.py`).
 - **Kiểm toán bảo mật (`scripts/security_audit.py`):** **100% an toàn (`0` rò rỉ Secret / Private Key)**.
 
 ---
@@ -118,5 +118,5 @@ flowchart TD
 | 8 | Tầng 2 tác tử **Local LLM ReAct** (`qwen3:4b`) + 7 công cụ Zero-Trust (`query_nids_shap_flows`) | Ngô Duy Tiến |
 | 9 | 6 lớp phòng vệ **OWASP LLM01/LLM06** & thực thi `UFW` / `soc-kill-session` | Ngô Duy Tiến |
 | 10 | **Demo trực tiếp:** `SentinelXDR Cockpit` (biểu đồ TreeSHAP + ReAct + chặn UFW + bảo vệ Admin) | Thắng & Tiến |
-| 11 | Kết quả đối chứng **26 kịch bản** (`96.2%` vs `42.3%`), 98/98 test PASS & hạn chế `E3` | Lê Đức Thắng |
+| 11 | Kết quả đối chứng **26 kịch bản** (`96.2%` vs `42.3%`), 102/102 test PASS & hạn chế `E3` | Lê Đức Thắng |
 | 12 | Giá trị ứng dụng, hướng phát triển & lời cảm ơn / Hỏi–đáp | Thắng & Tiến |

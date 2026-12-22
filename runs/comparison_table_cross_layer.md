@@ -1,10 +1,10 @@
-<!-- Sinh tự động bởi scripts/compare_wazuh_vs_agent.py lúc 2026-12-22T01:00:44 | live_llm=False -->
+<!-- Sinh tự động bởi scripts/compare_wazuh_vs_agent.py lúc 2026-12-22T18:18:52 | live_llm=False -->
 | Phương pháp | Xử lý đúng | Recall tấn công | Hành động sai (FP / FN) |
 | :--- | :---: | :---: | :---: |
 | **Playbook cố định (Wazuh Active Response)** | 42.3% (11/26) | 31.2% (5/16) | 15 (4 / 11) |
 | **SentinelXDR (Cross-Layer Dual-AI)** | 96.2% (25/26) | 100.0% (16/16) | 1 (1 / 0) |
 
-- Thời gian quyết định Tầng 1 (logic, chưa gồm SSH/UFW): TB **6.51 ms**
+- Thời gian quyết định Tầng 1 (logic, chưa gồm SSH/UFW): TB **6.32 ms**
 
 ### Kịch bản Agent xử lý sai (1/26)
 1. **`E3_ADMIN_EXTREME_TYPO_12X` — False Positive (chặn nhầm)**: Thách thức 3: Admin 'soc_admin' kẹt phím CapsLock gõ sai liên tiếp 12 lần (> ngưỡng fail-safe 10)

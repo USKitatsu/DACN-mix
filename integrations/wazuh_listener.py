@@ -319,7 +319,7 @@ def normalize_wazuh_alert(payload: dict) -> dict:
 
     agent_data = payload.get("agent", {}) if isinstance(payload.get("agent"), dict) else {}
     agent_name = agent_data.get("name", "lab-endpoint")
-    agent_ip = agent_data.get("ip", "192.168.56.101")
+    agent_ip = agent_data.get("ip") or os.getenv("SSH_HOST", "192.168.56.20")
 
     src_ip = extract_ip_from_payload(payload)
     data_dict = payload.get("data", {}) if isinstance(payload.get("data"), dict) else {}
