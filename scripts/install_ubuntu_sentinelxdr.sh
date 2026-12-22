@@ -133,16 +133,18 @@ chmod 644 /var/ossec/etc/soc-webhook-cert.pem
 bash "$WAZUH_INTEG_SH" "$WINDOWS_HOST" "$WEBHOOK_PORT" "$WEBHOOK_TOKEN" /var/ossec/etc/soc-webhook-cert.pem
 
 # 7. Cai bo cam bien mang NIDS doc lap tai /opt/sentinelxdr/
-echo "[*] 7/7. Cai dat cam bien NIDS (XGBoost E2 + Exact TreeSHAP + Scapy) tai /opt/sentinelxdr/..."
+echo "[*] 7/7. Cai dat cam bien NIDS (XGBoost-CPU E2 + Exact TreeSHAP + Scapy) tai /opt/sentinelxdr/..."
 mkdir -p /opt/sentinelxdr
 rm -rf /opt/sentinelxdr/nids
 cp -r "${BUNDLE_DIR}/nids" /opt/sentinelxdr/nids
 
-if [ ! -d /opt/sentinelxdr/.venv ]; then
-    python3 -m venv /opt/sentinelxdr/.venv
-fi
+# Don sach cache / venv do dang cu de thu hoi dung luong o dia (xgboost CUDA keo ~2.8 GB)
+apt-get clean || true
+rm -rf /root/.cache/pip /tmp/pip-* /opt/sentinelxdr/.venv
+
+python3 -m venv /opt/sentinelxdr/.venv
 /opt/sentinelxdr/.venv/bin/pip install --no-cache-dir -q --upgrade pip
-/opt/sentinelxdr/.venv/bin/pip install --no-cache-dir -q numpy pandas xgboost scapy httpx
+/opt/sentinelxdr/.venv/bin/pip install --no-cache-dir -q numpy pandas xgboost-cpu scapy httpx
 
 printf '%s' "$WEBHOOK_TOKEN" > /opt/sentinelxdr/webhook_token
 chown root:root /opt/sentinelxdr/webhook_token
