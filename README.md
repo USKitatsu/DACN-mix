@@ -4,8 +4,9 @@ Dự án dự thi **HUTECH IT Got Talent 2026** (Bảng A: An ninh mạng / Cybe
 
 - **Lê Đức Thắng** (Nhóm trưởng, MSSV `2380602073`, Lớp `23DTHD7`): lõi NIDS nhẹ `RT-IoT2022` (`XGBoost E2` + `Exact TreeSHAP`).
 - **Ngô Duy Tiến** (MSSV `2380602228`, Lớp `23DTHD7`): hệ thống `AI SOC Agent` (`Wazuh` + `Kill-Chain Correlator` + `Local Ollama ReAct` + `UFW Guardrails`).
+- **Video Demo Live Lab (End-to-End):** https://youtu.be/ZYuTyxpLqso
 
-> Ghi chú nguồn gốc: Toàn bộ mã nguồn hợp nhất phát triển độc lập trong fork `DACN-mix` (nhánh `backup/baseline-ngo-duy-tien` lưu nguyên trạng repo gốc của đồng đội). Thư mục đồ án riêng `Lightweight_IDS` không bị chỉnh sửa.
+> Ghi chú nguồn gốc: Toàn bộ mã nguồn hợp nhất phát triển độc lập trong kho mã nguồn `DACN-mix` (nhánh `backup/baseline-ngo-duy-tien` lưu nguyên trạng repo gốc của đồng đội). Thư mục đồ án riêng `Lightweight_IDS` không bị chỉnh sửa.
 
 ---
 
