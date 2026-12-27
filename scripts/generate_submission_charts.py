@@ -229,7 +229,7 @@ def generate_architecture_diagram(tier1_ms: float) -> Path:
         ax, 0.032, 0.120, 0.242, 0.210,
         "SIEM / HIDS MÁY CHỦ",
         [
-            "• Wazuh All-in-One 4.9.2 (Ubuntu .101)",
+            "• Wazuh Manager 4.9.2 (Ubuntu .20)",
             "• Giám sát /var/log/auth.log & sudo",
             "• File Integrity Monitoring (syscheck)",
             "• Khớp 13 mã luật SSH / Sudo / FIM",
@@ -283,7 +283,7 @@ def generate_architecture_diagram(tier1_ms: float) -> Path:
         ax, 0.742, 0.505, 0.226, 0.265,
         "THỰC THI CÔ LẬP (UBUNTU)",
         [
-            "• Ubuntu 24.04 (192.168.56.101)",
+            "• Ubuntu 24.04 (192.168.56.20)",
             "• Kênh SSH Ed25519 (RejectPolicy)",
             "• sudoers wrapper đặc quyền tối thiểu",
             "• soc-block-ip (UFW, TTL 15 phút)",
@@ -479,7 +479,7 @@ def generate_benchmark_chart() -> tuple[Path, float]:
 
     # Bottom KPI Summary Bar
     summary_items = [
-        ("UNIT & INTEGRATION TESTS", "98 / 98 PASS", "#34d399"),
+        ("UNIT & INTEGRATION TESTS", "105 / 105 PASS", "#34d399"),
         ("QUY TẮC PHÁT HIỆN", "11 / 11 PASS", "#38bdf8"),
         ("KIỂM TOÁN BẢO MẬT", "0 lỗi rò rỉ", "#a78bfa"),
         ("QUYẾT ĐỊNH LOGIC TẦNG 1", f"TB {vn_num(tier1_ms)} ms", "#f59e0b"),

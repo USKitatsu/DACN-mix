@@ -28,6 +28,7 @@ ALLOWED_ARGS = {
 VERDICTS = {"malicious_activity_likely", "suspicious_needs_more_data", "benign_likely", "insufficient_data"}
 SEVERITIES = {"info", "low", "medium", "high", "critical"}
 CONFIDENCES = {"low", "medium", "high"}
+CONCLUDE_ACTION_ALIASES = {"synthesis", "synthesize", "final", "finish", "report", "answer", "summary", "conclusion"}
 
 SYSTEM_PROMPT_TEMPLATE = """You are a security investigation agent in an autonomous SOC following the ReAct (Reason + Act) paradigm.
 You investigate ONE alert received from Wazuh SIEM Manager by reasoning step-by-step, invoking multiple complementary investigation tools, cross-checking evidence, and then concluding.
@@ -186,8 +187,21 @@ def validate_call(tool, args):
         return "args must be an object"
     extra = set(args) - ALLOWED_ARGS[tool]
     if extra:
-        return f"unexpected args {sorted(extra)}"
+        return f"unexpected args {sorted(extra)}; allowed: {sorted(ALLOWED_ARGS[tool])}"
     return None
+
+
+def _normalize_tool_args(tool, args):
+    if tool not in ALLOWED_ARGS or not isinstance(args, dict):
+        return args
+    if set(args) == {"args"} and isinstance(args["args"], dict):
+        args = dict(args["args"])
+    else:
+        args = dict(args)
+    allowed = ALLOWED_ARGS[tool]
+    if "ip" in args and "src_ip" in allowed and "src_ip" not in args:
+        args["src_ip"] = args.pop("ip")
+    return {k: v for k, v in args.items() if k in allowed}
 
 
 def _normalize_conclusion(c: dict) -> dict:
@@ -243,6 +257,30 @@ def _normalize_conclusion(c: dict) -> dict:
     }
     if out.get("confidence") in conf_map:
         out["confidence"] = conf_map[out["confidence"]]
+    elif out.get("confidence") not in CONFIDENCES:
+        raw_conf = out.get("confidence")
+        num = None
+        has_pct = False
+        if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool):
+            num = float(raw_conf)
+        elif isinstance(raw_conf, str):
+            s = raw_conf.strip().replace(",", ".")
+            if s.endswith("%"):
+                has_pct = True
+                s = s[:-1].strip()
+            try:
+                num = float(s)
+            except ValueError:
+                num = None
+        if num is not None:
+            if has_pct or num > 1.0:
+                num /= 100.0
+            if num >= 0.80:
+                out["confidence"] = "high"
+            elif num >= 0.50:
+                out["confidence"] = "medium"
+            else:
+                out["confidence"] = "low"
     for k in ("evidence", "missing_data", "recommended_actions"):
         val = out.get(k)
         if val is None:
@@ -348,7 +386,14 @@ def investigate(alert, client=None, verbose=True, on_step_callback=None, max_ste
         thought = str(d.get("thought") or d.get("reason") or "").strip()[:800]
 
         if action not in ("conclude", "call_tool"):
-            if "verdict" in d or (must and any(k in d for k in ("summary", "evidence", "severity"))):
+            if isinstance(action, str) and action.strip() in TOOLS and not must:
+                d["tool"] = action.strip()
+                action = "call_tool"
+                d["action"] = "call_tool"
+            elif isinstance(action, str) and action.strip().lower() in CONCLUDE_ACTION_ALIASES:
+                action = "conclude"
+                d["action"] = "conclude"
+            elif "verdict" in d or (must and any(k in d for k in ("summary", "evidence", "severity"))):
                 action = "conclude"
                 d["action"] = "conclude"
             elif "tool" in d and d.get("tool") in TOOLS and not must:
@@ -394,7 +439,7 @@ def investigate(alert, client=None, verbose=True, on_step_callback=None, max_ste
 
         if action == "call_tool" and not must:
             tool = d.get("tool")
-            args = d.get("args") or {}
+            args = _normalize_tool_args(tool, d.get("args") or {})
             reason = str(d.get("reason") or thought or "")[:250]
             err = validate_call(tool, args)
             if err is None and (tool, json.dumps(args, sort_keys=True)) in seen:

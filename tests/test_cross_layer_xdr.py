@@ -366,6 +366,103 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
         bad_err = agent.validate_conclusion({"verdict": "weird_label", "severity": "low", "confidence": "low", "summary": "x", "evidence": [], "missing_data": [], "recommended_actions": []})
         self.assertIn("allowed:", bad_err)
 
+    def test_12_agent_normalizes_tool_name_as_action_and_extra_args(self):
+        """Kiểm chứng qwen3:4b đặt tên tool làm action và truyền khóa thừa vẫn gọi đúng schema chỉ đọc."""
+        from unittest.mock import patch
+
+        class _SeqClient:
+            def __init__(self, responses):
+                self._responses = list(responses)
+                self.model = "mock-qwen3"
+
+            def generate(self, system_prompt, user_prompt):
+                return self._responses.pop(0)
+
+        captured_nids = {}
+
+        def _fake_nids(**kwargs):
+            captured_nids.update(kwargs)
+            return {"tool": "query_nids_shap_flows", "status": "ok", "data": {"total_matched_flows": 1}}
+
+        def _fake_net(**kwargs):
+            return {"tool": "inspect_network_connections", "status": "ok", "data": {"connections": []}}
+
+        client = _SeqClient([
+            {
+                "action": "query_nids_shap_flows",
+                "args": {"ip": "192.168.56.10", "flow_type": "DOS_SYN_Hping", "confidence_threshold": 0.99},
+                "thought": "Kiểm tra luồng NIDS từ 192.168.56.10.",
+            },
+            {
+                "action": "inspect_network_connections",
+                "args": {"ip": "192.168.56.10"},
+                "thought": "Kiểm tra kết nối mạng đang mở.",
+            },
+            {
+                "action": "conclude",
+                "verdict": "malicious_activity_likely",
+                "severity": "high",
+                "confidence": "high",
+                "summary": "Phát hiện tấn công DOS_SYN_Hping từ 192.168.56.10.",
+                "evidence": ["NIDS bắt được DOS_SYN_Hping"],
+                "missing_data": [],
+                "recommended_actions": ["Chặn IP 192.168.56.10"],
+            },
+        ])
+
+        with patch.dict(agent.TOOLS, {"query_nids_shap_flows": _fake_nids, "inspect_network_connections": _fake_net}):
+            run = agent.investigate({"rule": "NIDS:DOS_SYN_Hping", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
+
+        self.assertEqual(run["tool_calls"], 2)
+        self.assertEqual(captured_nids, {"src_ip": "192.168.56.10"})
+        self.assertEqual(run["conclusion"]["verdict"], "malicious_activity_likely")
+
+    def test_13_agent_normalizes_synthesis_action_and_percent_confidence(self):
+        """Kiểm chứng action='synthesis', args lồng {'args': {}}, và confidence dạng phần trăm '94.92%'."""
+        from unittest.mock import patch
+
+        class _SeqClient:
+            def __init__(self, responses):
+                self._responses = list(responses)
+                self.model = "mock-qwen3"
+
+            def generate(self, system_prompt, user_prompt):
+                return self._responses.pop(0)
+
+        client = _SeqClient([
+            {"action": "call_tool", "tool": "check_ssh_config", "args": {"args": {}}, "thought": "Kiểm tra cấu hình SSH."},
+            {"action": "call_tool", "tool": "query_wazuh_history", "args": {"src_ip": "192.168.56.10"}, "thought": "Tra lịch sử Wazuh."},
+            {
+                "action": "synthesis",
+                "verdict": "malicious_activity_likely",
+                "severity": "high",
+                "confidence": "94.92%",
+                "summary": "Tấn công SSH brute-force.",
+                "evidence": ["3 lần sai"],
+                "missing_data": [],
+                "recommended_actions": ["Chặn IP"],
+            },
+        ])
+
+        with patch.dict(
+            agent.TOOLS,
+            {
+                "check_ssh_config": lambda **kw: {"tool": "check_ssh_config", "status": "ok", "data": {}},
+                "query_wazuh_history": lambda **kw: {"tool": "query_wazuh_history", "status": "ok", "data": {}},
+            },
+        ):
+            run = agent.investigate({"rule": "wazuh_rule_5760", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
+
+        self.assertEqual(run["tool_calls"], 2)
+        self.assertEqual(run["conclusion"]["verdict"], "malicious_activity_likely")
+        self.assertEqual(run["conclusion"]["confidence"], "high")
+
+    def test_14_validate_call_remains_strict_with_allowed_hint(self):
+        """Kiểm chứng validate_call vẫn từ chối khóa ngoài schema và liệt kê rõ danh sách allowed."""
+        err = agent.validate_call("query_nids_shap_flows", {"flow_type": "x"})
+        self.assertIsNotNone(err)
+        self.assertIn("allowed:", err)
+
 
 if __name__ == "__main__":
     unittest.main()
