@@ -463,6 +463,93 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
         self.assertIsNotNone(err)
         self.assertIn("allowed:", err)
 
+    def test_15_build_user_prompt_compact_for_nids_alert(self):
+        """Prompt sinh từ alert NIDS phải gọn (< 2800 ký tự), giữ đủ ngữ cảnh NIDS/TreeSHAP và mẫu Form 2 khi must_conclude."""
+        p = self._pick_attack_payload("DOS_SYN_Hping", src_ip="192.168.56.10", burst=1)
+        alert = normalize_nids_alert(p)
+        prompt_open = agent.build_user_prompt(alert, [], must_conclude=False)
+        self.assertLess(len(prompt_open), 2800)
+        self.assertIn("NIDS & TREESHAP CONTEXT", prompt_open)
+        self.assertIn("query_nids_shap_flows", prompt_open)
+
+        prompt_must = agent.build_user_prompt(alert, [], must_conclude=True)
+        self.assertLess(len(prompt_must), 2800)
+        self.assertIn("malicious_activity_likely|suspicious_needs_more_data", prompt_must)
+
+    def test_16_agent_unwraps_nested_conclusion_and_aliases(self):
+        """Bộ chuẩn hóa phải bóc tách được khóa lồng conclusion và alias classification/risk_level/explanation."""
+        norm = agent._normalize_conclusion({
+            "action": "conclude",
+            "conclusion": {
+                "classification": "malicious_activity_likely",
+                "risk_level": "high",
+                "confidence": "high",
+                "explanation": "Phát hiện brute-force SSH kèm quét NIDS.",
+            },
+        })
+        self.assertIsNone(agent.validate_conclusion(norm))
+        self.assertEqual(norm["verdict"], "malicious_activity_likely")
+        self.assertEqual(norm["severity"], "high")
+        self.assertEqual(norm["confidence"], "high")
+        self.assertEqual(norm["summary"], "Phát hiện brute-force SSH kèm quét NIDS.")
+
+    def test_17_agent_forces_conclude_after_duplicate_call_when_min_steps_met(self):
+        """Sau khi đủ min_steps tool độc lập, 1 lượt gọi lặp bị từ chối phải ép kết luận ở lượt kế tiếp."""
+        import tempfile
+        from unittest.mock import patch
+
+        seen_prompts = []
+
+        class _DupClient:
+            def __init__(self):
+                self.model = "mock-qwen3"
+                self.calls = 0
+
+            def generate(self, system_prompt, user_prompt):
+                self.calls += 1
+                seen_prompts.append(user_prompt)
+                if self.calls == 1:
+                    return {"action": "call_tool", "tool": "query_wazuh_history", "args": {"src_ip": "192.168.56.10"}, "thought": "Tra Wazuh."}
+                if self.calls == 2:
+                    return {"action": "call_tool", "tool": "check_ssh_config", "args": {}, "thought": "Kiểm tra SSH."}
+                if self.calls == 3:
+                    return {"action": "call_tool", "tool": "query_wazuh_history", "args": {"src_ip": "192.168.56.10"}, "thought": "Lặp lại."}
+                return {
+                    "action": "conclude",
+                    "verdict": "malicious_activity_likely",
+                    "severity": "high",
+                    "confidence": "high",
+                    "summary": "Chuỗi NIDS và SSH brute-force xác nhận.",
+                    "evidence": ["3 lần sai SSH", "DOS_SYN_Hping"],
+                    "missing_data": [],
+                    "recommended_actions": ["Giữ chặn UFW"],
+                }
+
+        client = _DupClient()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orig_dir = os.environ.get("SOC_RUNS_DIR")
+            os.environ["SOC_RUNS_DIR"] = tmpdir
+            try:
+                with patch.dict(
+                    agent.TOOLS,
+                    {
+                        "query_wazuh_history": lambda **kw: {"tool": "query_wazuh_history", "status": "ok", "data": {"total_matched_events": 3}},
+                        "check_ssh_config": lambda **kw: {"tool": "check_ssh_config", "status": "ok", "data": {"settings": {}}},
+                    },
+                ):
+                    run = agent.investigate({"rule": "wazuh_rule_5760", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
+            finally:
+                if orig_dir is None:
+                    os.environ.pop("SOC_RUNS_DIR", None)
+                else:
+                    os.environ["SOC_RUNS_DIR"] = orig_dir
+
+        self.assertEqual(client.calls, 4)
+        self.assertIn("step limit", seen_prompts[3])
+        self.assertIn("malicious_activity_likely|suspicious_needs_more_data", seen_prompts[3])
+        self.assertEqual(run["conclusion"]["verdict"], "malicious_activity_likely")
+        self.assertFalse(run["conclusion"].get("fallback", False))
+
 
 if __name__ == "__main__":
     unittest.main()
