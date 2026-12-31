@@ -22,6 +22,8 @@ from typing import List, Dict, Any, Optional, Tuple
 import streamlit as st
 
 from core.agent import investigate
+from core.nist_rag import match_playbook_for_incident
+from integrations.notifier import build_incident_report_html
 from telemetry.tools import (
     TOOLS,
     RESPONSE_TOOLS,
@@ -588,6 +590,8 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "severityClass": sev_cls,
             "sourceTag": src_tag,
             "nidsShap": nids_shap_obj,
+            "nistPlaybook": match_playbook_for_incident(alt, nids_shap_obj, concl),
+            "recommendedActions": list(concl.get("recommended_actions") or []),
             "meta": f"{r.get('_file')} • Rule {rule_id} • {tool_count} tool calls • {r.get('elapsed_sec', 0)}s",
             "sourceLabel": f"Phiên: runs/{r.get('_file')}",
             "timeShort": started[11:19] if len(started) >= 19 else started,
@@ -621,6 +625,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
         sev_label, sev_cls = _sev_ui(na["severity_hint"])
         prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
         sh = na.get("shap_explanation") or {}
+        nids_shap_packed = _pack_nids_shap(na)
         incidents.append({
             "id": f"NIDS-{na['id'] or idx_n}",
             "shortId": f"NIDS:{na['predicted_label']}",
@@ -628,7 +633,9 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "severity": sev_label,
             "severityClass": sev_cls,
             "sourceTag": "NIDS • XGBOOST+SHAP",
-            "nidsShap": _pack_nids_shap(na),
+            "nidsShap": nids_shap_packed,
+            "nistPlaybook": match_playbook_for_incident(na["alert_obj"], nids_shap_packed, None),
+            "recommendedActions": [],
             "meta": f"NIDS {na['id']} • {na['proto'].upper()} • burst={na['burst_flow_count']} • {na['received_at']}",
             "sourceLabel": "Cảm biến: runs/nids_alerts.jsonl",
             "timeShort": na["received_at"][11:19] if len(na["received_at"]) >= 19 else na["received_at"],
@@ -669,6 +676,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
         sev_label, sev_cls = _sev_ui(a["severity_hint"])
         prop_badge, prop_text, checks = _build_policy_checks(src_ip, is_blk, active_blocks.get(src_ip))
         matched_nids = nids_by_ip.get(src_ip)
+        matched_nids_packed = _pack_nids_shap(matched_nids)
         incidents.append({
             "id": f"WAZUH-{a['wazuh_id'] or idx_a}",
             "shortId": f"Rule {a['rule_id']} (Lv.{a['level']})",
@@ -676,7 +684,9 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "severity": sev_label,
             "severityClass": sev_cls,
             "sourceTag": "XDR • CROSS-LAYER" if matched_nids else "SIEM • WAZUH",
-            "nidsShap": _pack_nids_shap(matched_nids),
+            "nidsShap": matched_nids_packed,
+            "nistPlaybook": match_playbook_for_incident(a["alert_obj"], matched_nids_packed, None),
+            "recommendedActions": [],
             "meta": f"Wazuh ID {a['wazuh_id'] or 'N/A'} • Rule {a['rule_id']} (Level {a['level']}) • {a['received_at']}",
             "sourceLabel": "Cảnh báo: runs/wazuh_alerts.jsonl",
             "timeShort": a["received_at"][11:19] if len(a["received_at"]) >= 19 else a["received_at"],
@@ -752,6 +762,32 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
 # ==============================================================================
 # LOCALHOST API NỘI BỘ (127.0.0.1:0) PHỤC VỤ ĐỒNG BỘ 3S & NÚT THỰC THI THẬT
 # ==============================================================================
+
+def export_incident_report(incident_payload: dict, runs_dir: Optional[Path] = None) -> dict:
+    """Sinh và lưu Biên bản điều tra sự cố HTML A4 (sẵn sàng in/lưu PDF) vào runs/reports/."""
+    inc = incident_payload if isinstance(incident_payload, dict) else {}
+    if not inc:
+        return {"ok": False, "message": "Thiếu dữ liệu sự cố để xuất biên bản."}
+    try:
+        raw_id = str(inc.get("shortId") or inc.get("id") or "incident")
+        safe_id = re.sub(r"[^A-Za-z0-9_-]+", "_", raw_id).strip("_")[:48] or "incident"
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        fname = f"SentinelXDR_Report_{safe_id}_{ts}.html"
+        reports_dir = (Path(runs_dir) if runs_dir is not None else _runs_dir()) / "reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        out_path = reports_dir / fname
+        report_html = build_incident_report_html(inc)
+        out_path.write_text(report_html, encoding="utf-8")
+        return {
+            "ok": True,
+            "filename": fname,
+            "saved_to": str(out_path),
+            "html": report_html,
+            "message": f"Đã lưu biên bản kiểm toán {fname}.",
+        }
+    except Exception as ex:
+        return {"ok": False, "message": f"Lỗi xuất biên bản: {ex}"}
+
 
 def _execute_ui_action(payload: dict) -> dict:
     action = str(payload.get("action") or "").strip()
@@ -845,6 +881,15 @@ def _start_ui_api_server() -> Tuple[str, str]:
                 except Exception:
                     return self._send_json(400, {"ok": False, "message": "Invalid JSON"})
                 return self._send_json(200, _execute_ui_action(data))
+            if self.path == "/api/export-report":
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(length, 262144)).decode("utf-8", errors="replace")
+                try:
+                    data = json.loads(raw) if raw else {}
+                except Exception:
+                    return self._send_json(400, {"ok": False, "message": "Invalid JSON"})
+                inc_obj = data.get("incident") if isinstance(data, dict) and isinstance(data.get("incident"), dict) else data
+                return self._send_json(200, export_incident_report(inc_obj))
             return self._send_json(404, {"ok": False, "message": "Not found"})
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)

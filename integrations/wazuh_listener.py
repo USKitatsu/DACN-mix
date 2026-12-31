@@ -41,6 +41,7 @@ try:
         PolicyDecision,
     )
     from integrations.notifier import build_alert_html, send_alert_email
+    from integrations.telegram_bot import send_telegram_alert, get_telegram_config, TelegramHITLPoller
 except ImportError:
     from agent import investigate
     from tools import block_ip, unblock_ip, verify_response, terminate_user_sessions
@@ -55,6 +56,7 @@ except ImportError:
         PolicyDecision,
     )
     from notifier import build_alert_html, send_alert_email
+    from telegram_bot import send_telegram_alert, get_telegram_config, TelegramHITLPoller
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 RUNS_DIR = Path("runs")
@@ -920,6 +922,29 @@ class WazuhWebhookManager:
 
         return response_info
 
+    def _dispatch_telegram(self, alert: dict, run: Optional[dict] = None, response_info: Optional[dict] = None, stage: str = "tier1"):
+        """Gửi cảnh báo tức thì & nút duyệt HITL qua Telegram (bỏ qua khi test_mode hoặc chưa bật)."""
+        if self.test_mode:
+            return
+        cfg = get_telegram_config()
+        if not cfg.get("enabled"):
+            return
+
+        def _send():
+            try:
+                tg_res = send_telegram_alert(alert, run=run, response_info=response_info, stage=stage)
+                if tg_res.get("status") == "sent":
+                    print(f"📲 [TELEGRAM SENT] ({stage}) Đã gửi cảnh báo tới chat_id={tg_res.get('chat_id')}")
+                elif tg_res.get("status") == "error":
+                    print(f"⚠️ [TELEGRAM ERROR] {tg_res.get('error')}")
+            except Exception as ex:
+                print(f"⚠️ [TELEGRAM ERROR] {ex}")
+
+        if stage == "tier1":
+            threading.Thread(target=_send, daemon=True, name="TelegramTier1Alert").start()
+        else:
+            _send()
+
     def _dispatch_email(self, alert: dict, run: dict, response_info: dict):
         """Gửi bản tin cảnh báo HTML chi tiết tới SOC Analyst."""
         rule_desc = alert.get("wazuh", {}).get("description", alert.get("summary"))
@@ -941,6 +966,8 @@ class WazuhWebhookManager:
             print(f"   Bản tin HTML đã được lưu tại: {email_res.get('preview_path')}")
         else:
             print(f"⚠️ [EMAIL ERROR] {email_res.get('error')}")
+
+        self._dispatch_telegram(alert, run, response_info, stage="tier2")
 
     def _execute_ai_job(self, job: dict):
         """Tầng 2 (Non-Real-Time): Chạy Local LLM phân tích chuyên sâu / xử lý ca nhập nhằng & gửi báo cáo."""
@@ -1129,6 +1156,8 @@ class WazuhWebhookManager:
                 print(f"🚨 [KILL-CHAIN STAGE {corr.kill_chain_stage}] {corr.reason}")
             if not is_already_blocked or corr.route == "MULTISTEP_CONTAINMENT":
                 response_info = self._execute_containment(corr_ip, alert, corr)
+                if response_info.get("status") in ("blocked", "pending_approval", "rejected"):
+                    self._dispatch_telegram(alert, None, response_info, stage="tier1")
         elif corr.route == "DEFER_TO_LLM":
             if corr.is_false_positive_protected:
                 self.total_false_positives_prevented += 1
@@ -1230,6 +1259,8 @@ class WazuhWebhookManager:
             response_info = self._execute_containment(
                 corr_ip, alert, corr, source_label="Cross-Layer NIDS+SIEM Correlator (Tầng 0/1)"
             )
+            if response_info.get("status") in ("blocked", "pending_approval", "rejected"):
+                self._dispatch_telegram(alert, None, response_info, stage="tier1")
 
         ai_mode = "post_containment" if corr.route in ("FAST_BLOCK", "MULTISTEP_CONTAINMENT") else "gray_zone_review"
         ai_job = {
@@ -1455,6 +1486,7 @@ class WazuhWebhookServer:
         self._stop_event = threading.Event()
         self._ttl_thread: Optional[threading.Thread] = None
         self._server_thread: Optional[threading.Thread] = None
+        self._telegram_poller: Optional[TelegramHITLPoller] = None
 
         if tls_cert and tls_key:
             self.tls_enabled = True
@@ -1508,6 +1540,17 @@ class WazuhWebhookServer:
         self._ttl_thread = threading.Thread(target=self._ttl_loop, daemon=True)
         self._ttl_thread.start()
 
+        # Khởi chạy luồng Telegram HITL Long-Polling duy nhất (tránh HTTP 409 conflict)
+        tg_status = "TẮT"
+        if not self.manager.test_mode:
+            tg_cfg = get_telegram_config()
+            if tg_cfg.get("enabled") and tg_cfg.get("bot_token") and tg_cfg.get("allowed_chat_ids"):
+                self._telegram_poller = TelegramHITLPoller(test_mode=False)
+                if self._telegram_poller.start():
+                    tg_status = "BẬT (Cảnh báo tức thì + Duyệt gỡ/chặn qua Inline Buttons)"
+            elif tg_cfg.get("enabled"):
+                tg_status = "THIẾU TOKEN / CHAT_ID trong .env"
+
         scheme = "https" if self.tls_enabled else "http"
         effective_tok = (self.auth_token if self.auth_token is not None else os.getenv("WEBHOOK_AUTH_TOKEN", "")).strip()
         print(f"\n{'='*75}")
@@ -1520,6 +1563,7 @@ class WazuhWebhookServer:
         print(f"   Bảo mật Webhook:     {'Token Fail-Closed (X-SOC-Token / Bearer)' if effective_tok else '⚠️ CHƯA CÓ TOKEN — mọi POST/alerts đều bị 401!'}")
         print(f"   Hàng đợi xử lý:      ThreadingHTTPServer + FIFO Queue (<5ms HTTP ack)")
         print(f"   Chế độ Auto-Block:   {'BẬT (Tự động cách ly qua UFW)' if self.manager.auto_block else 'TẮT (Chờ duyệt thủ công)'}")
+        print(f"   Telegram HITL Bot:   {tg_status}")
         print(f"{'='*75}\n")
 
         if blocking:
@@ -1534,6 +1578,8 @@ class WazuhWebhookServer:
     def stop(self):
         print("\n[*] Đang dừng Wazuh Webhook Server...")
         self._stop_event.set()
+        if self._telegram_poller is not None:
+            self._telegram_poller.stop()
         self.manager.running = False
         if self.manager._worker_thread and self.manager._worker_thread.is_alive():
             self.manager._worker_thread.join(timeout=2.0)

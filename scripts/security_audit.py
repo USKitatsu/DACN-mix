@@ -20,6 +20,7 @@ SECRET_PATTERNS = [
     (re.compile(r"sk-[A-Za-z0-9_-]{40,}"), "OpenAI API Key"),
     (re.compile(r"gsk_[A-Za-z0-9_-]{40,}"), "Groq API Key"),
     (re.compile(r"ghp_[A-Za-z0-9]{36}"), "GitHub Personal Access Token"),
+    (re.compile(r"\b\d{8,11}:[A-Za-z0-9_-]{35}\b"), "Telegram Bot API Token"),
     (re.compile(r"""WEBHOOK_AUTH_TOKEN["']\s*,\s*["'][0-9a-fA-F]{32,}["']"""), "Hardcoded Webhook Auth Token"),
 ]
 

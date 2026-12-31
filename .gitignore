@@ -25,6 +25,7 @@ runs/*.jsonl
 runs/*.log
 runs/*.txt
 runs/alerts/
+runs/reports/
 runs/*.html
 runs/*.db
 runs/*.db-*

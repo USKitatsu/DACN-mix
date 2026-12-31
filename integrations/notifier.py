@@ -5,13 +5,16 @@
 # ==============================================================================
 
 import email.utils
+import html as html_lib
 import json
 import os
 import smtplib
+import time
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
+from typing import Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -244,6 +247,323 @@ def build_alert_html(alert: dict, run: dict = None, response_info: dict = None) 
 </html>
     """
     return html.strip()
+
+
+def build_incident_report_html(incident: dict, generated_at: Optional[str] = None) -> str:
+    """
+    Sinh Biên bản điều tra & phản ứng sự cố định dạng HTML A4 nền Sáng (sẵn sàng In / Lưu PDF)
+    dành cho lưu trữ kiểm toán doanh nghiệp (Enterprise SOC Compliance Report).
+    Mọi chuỗi động đều được escape bằng html.escape để ngăn XSS.
+    """
+    inc = incident if isinstance(incident, dict) else {}
+    esc = lambda v: html_lib.escape(str(v if v is not None else ""))
+
+    report_id = esc(inc.get("shortId") or inc.get("id") or "INCIDENT")
+    title = esc(inc.get("title") or "Báo cáo sự cố an ninh mạng")
+    source_tag = esc(inc.get("sourceTag") or "SENTINELXDR")
+    sev = esc(inc.get("severity") or "TRUNG BÌNH")
+    verdict = esc(inc.get("aiVerdictBadge") or "Chưa có kết luận")
+    ai_model = esc(inc.get("aiModelBadge") or "qwen3:4b (Local Ollama)")
+    ai_summary = esc(inc.get("aiSummary") or "Không có tóm tắt điều tra.")
+    endpoint = esc(inc.get("endpoint") or "ubuntu-lab")
+    src_ip = esc(inc.get("srcIp") or "N/A")
+    ip_label = esc(inc.get("ipLabel") or "")
+    account = esc(inc.get("account") or "N/A")
+    mitre = esc(inc.get("mitre") or "Chưa gán MITRE")
+    raw_log = esc(inc.get("rawLog") or "(Không có dữ liệu syslog thô)")
+    prop_badge = esc(inc.get("proposalBadge") or "Giám sát")
+    prop_text = esc(inc.get("proposal") or "")
+    ts_str = esc(generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    meta_line = esc(inc.get("meta") or "")
+    is_blocked = bool(inc.get("isBlocked"))
+
+    sev_up = str(inc.get("severity") or "").upper()
+    if sev_up in ("CAO", "HIGH", "CRITICAL"):
+        sev_bg, sev_fg, sev_bd = "#fee2e2", "#b91c1c", "#fca5a5"
+    elif sev_up in ("TRUNG BÌNH", "MEDIUM"):
+        sev_bg, sev_fg, sev_bd = "#fef3c7", "#b45309", "#fcd34d"
+    else:
+        sev_bg, sev_fg, sev_bd = "#dbeafe", "#1d4ed8", "#93c5fd"
+
+    ver_low = str(inc.get("aiVerdictBadge") or "").lower()
+    if "nguy hiểm" in ver_low or "malicious" in ver_low:
+        ver_bg, ver_fg, ver_bd = "#ffe4e6", "#be123c", "#fda4af"
+    elif "an toàn" in ver_low or "benign" in ver_low:
+        ver_bg, ver_fg, ver_bd = "#d1fae5", "#047857", "#6ee7b7"
+    else:
+        ver_bg, ver_fg, ver_bd = "#f1f5f9", "#334155", "#cbd5e1"
+
+    # Exact TreeSHAP panel (raw margin)
+    shap_section = ""
+    nids_shap = inc.get("nidsShap") if isinstance(inc.get("nidsShap"), dict) else None
+    contribs = (nids_shap or {}).get("top_contributions") or []
+    if nids_shap and contribs:
+        max_abs = max([abs(float(c.get("shap_value", 0.0))) for c in contribs] + [0.001])
+        rows_html = []
+        for c in contribs[:6]:
+            val = float(c.get("shap_value", 0.0))
+            pct = max(4, min(100, int(round((abs(val) / max_abs) * 100))))
+            bar_col = "#e11d48" if val >= 0 else "#0284c7"
+            val_col = "#be123c" if val >= 0 else "#0369a1"
+            feat_label = esc(f"{c.get('feature')}={c.get('raw_value', 'N/A')}")
+            hint = esc(c.get("hint_vi") or "")
+            rows_html.append(
+                f"<tr>"
+                f"<td style='padding:6px 8px;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-size:12px;color:#0f172a;'>{feat_label}<br><span style='font-family:Segoe UI,Arial,sans-serif;font-size:11px;color:#64748b;'>{hint}</span></td>"
+                f"<td style='padding:6px 8px;border-bottom:1px solid #e2e8f0;width:42%;'><div style='background:#e2e8f0;height:10px;border-radius:4px;overflow:hidden;'><div style='width:{pct}%;height:100%;background:{bar_col};'></div></div></td>"
+                f"<td style='padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:right;font-family:Consolas,monospace;font-size:12px;font-weight:700;color:{val_col};white-space:nowrap;'>{val:+.3f}</td>"
+                f"</tr>"
+            )
+        conf_pct = f"{float(nids_shap.get('confidence') or 0.0) * 100:.1f}%"
+        pred_lbl = esc(nids_shap.get("predicted_label") or "N/A")
+        shap_sum = esc(nids_shap.get("summary_vi") or "")
+        shap_section = f"""
+        <section class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
+                <h2 style="margin:0;">3. Giải thích đặc trưng NIDS • Exact TreeSHAP</h2>
+                <span class="pill" style="background:#ecfeff;color:#0e7490;border:1px solid #67e8f9;">{pred_lbl} • {conf_pct}</span>
+            </div>
+            <p style="margin:0 0 8px 0;font-size:12.5px;color:#334155;">{shap_sum}</p>
+            <table style="width:100%;border-collapse:collapse;">
+                <thead>
+                    <tr style="background:#f8fafc;">
+                        <th style="text-align:left;padding:6px 8px;font-size:11px;color:#475569;border-bottom:1px solid #cbd5e1;">Đặc trưng &amp; Giá trị</th>
+                        <th style="text-align:left;padding:6px 8px;font-size:11px;color:#475569;border-bottom:1px solid #cbd5e1;">Mức độ đóng góp</th>
+                        <th style="text-align:right;padding:6px 8px;font-size:11px;color:#475569;border-bottom:1px solid #cbd5e1;">Raw margin</th>
+                    </tr>
+                </thead>
+                <tbody>{"".join(rows_html)}</tbody>
+            </table>
+            <p style="margin:8px 0 0 0;font-size:11px;color:#64748b;font-style:italic;">
+                Lưu ý khoa học: Giá trị Exact TreeSHAP được tính trên thang raw margin (log-odds) với sai số cộng tính &lt; 1e-4, KHÔNG phải % xác suất chắc chắn hay bằng chứng quan hệ nhân quả.
+            </p>
+        </section>
+        """
+
+    # ReAct timeline
+    timeline_items = inc.get("timeline") or []
+    tl_html_parts = []
+    for idx_t, item in enumerate(timeline_items, 1):
+        t_lbl = esc(item.get("time") or f"Bước {idx_t}")
+        t_desc = esc(item.get("desc") or "")
+        is_tool = bool(item.get("isTool"))
+        dot_col = "#059669" if is_tool else "#2563eb"
+        tl_html_parts.append(
+            f"<li style='margin-bottom:8px;padding-left:8px;'>"
+            f"<div style='font-family:Consolas,monospace;font-size:11.5px;font-weight:700;color:{dot_col};'>{t_lbl}</div>"
+            f"<div style='font-size:12.5px;color:#1e293b;margin-top:2px;'>{t_desc}</div>"
+            f"</li>"
+        )
+    timeline_html = "".join(tl_html_parts) or "<li>Không có chi tiết dòng thời gian.</li>"
+
+    # NIST SP 800-61 Playbook (Local BM25 RAG)
+    pb = inc.get("nistPlaybook") if isinstance(inc.get("nistPlaybook"), dict) else None
+    if pb is None:
+        try:
+            from core.nist_rag import match_playbook_for_incident
+            pb = match_playbook_for_incident(inc.get("rawAlert") or {"rule": inc.get("title"), "summary": inc.get("aiSummary")}, nids_shap, {"verdict": "benign_likely" if "an toàn" in ver_low else ""})
+        except Exception:
+            pb = None
+
+    if pb:
+        pb_id = esc(pb.get("id") or "NIST-PB")
+        pb_title = esc(pb.get("title") or "")
+        pb_ref = esc(pb.get("nist_reference") or "NIST SP 800-61")
+        pb_lat = pb.get("latency_ms")
+        pb_lat_txt = f" • {pb_lat} ms" if pb_lat is not None else ""
+        c_steps = "".join(f"<li style='margin-bottom:4px;'>{esc(s)}</li>" for s in (pb.get("containment_steps") or []))
+        e_steps = "".join(f"<li style='margin-bottom:4px;'>{esc(s)}</li>" for s in (pb.get("eradication_recovery_steps") or []))
+        p_steps = "".join(f"<li style='margin-bottom:4px;'>{esc(s)}</li>" for s in (pb.get("post_incident_steps") or []))
+        nist_section = f"""
+        <section class="card" style="border-left:4px solid #1d4ed8;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
+                <h2 style="margin:0;">5. Quy trình ứng phó chuẩn NIST SP 800-61 (Local BM25 RAG)</h2>
+                <span class="pill" style="background:#eff6ff;color:#1d4ed8;border:1px solid #93c5fd;">{pb_id}{pb_lat_txt}</span>
+            </div>
+            <p style="margin:0 0 6px 0;font-size:13px;font-weight:700;color:#0f172a;">{pb_title}</p>
+            <p style="margin:0 0 10px 0;font-size:11.5px;color:#475569;">Tham chiếu: {pb_ref} • Nguồn: {esc(pb.get("source") or "Local BM25 RAG (100% On-Premises)")}</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+                <div>
+                    <div style="font-size:11.5px;font-weight:700;color:#1d4ed8;text-transform:uppercase;margin-bottom:4px;">Cô lập (Containment)</div>
+                    <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#1e293b;">{c_steps}</ul>
+                </div>
+                <div>
+                    <div style="font-size:11.5px;font-weight:700;color:#047857;text-transform:uppercase;margin-bottom:4px;">Khử trùng &amp; Phục hồi (Eradication / Recovery)</div>
+                    <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#1e293b;">{e_steps}</ul>
+                </div>
+            </div>
+            <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+                <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:4px;">Hậu sự cố &amp; Phòng ngừa tái diễn</div>
+                <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#334155;">{p_steps}</ul>
+            </div>
+        </section>
+        """
+    else:
+        nist_section = ""
+
+    # PolicyEngine checks
+    checks = inc.get("checks") or []
+    checks_html = "".join(
+        f"<li style='margin-bottom:4px;color:{'#b45309' if chk.get('ok') is False else '#047857'};'>"
+        f"{'⚠' if chk.get('ok') is False else '✓'} {esc(chk.get('text') or '')}</li>"
+        for chk in checks
+    ) or "<li>Không có kiểm tra chính sách bổ sung.</li>"
+
+    rec_actions = inc.get("recommendedActions") or []
+    rec_html = ""
+    if rec_actions:
+        rec_items = "".join(f"<li style='margin-bottom:3px;'>{esc(a)}</li>" for a in rec_actions)
+        rec_html = f"""
+        <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+            <div style="font-size:11.5px;font-weight:700;color:#0f172a;text-transform:uppercase;margin-bottom:4px;">Đề xuất từ AI Agent (Human / PolicyEngine duyệt)</div>
+            <ul style="margin:0;padding-left:18px;font-size:12.5px;color:#1e293b;">{rec_items}</ul>
+        </div>
+        """
+
+    status_bg = "#d1fae5" if is_blocked else "#fef3c7"
+    status_fg = "#047857" if is_blocked else "#b45309"
+    status_bd = "#6ee7b7" if is_blocked else "#fcd34d"
+
+    report = f"""<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Biên bản sự cố SentinelXDR — {report_id}</title>
+    <style>
+        * {{ box-sizing: border-box; }}
+        body {{
+            margin: 0; padding: 24px; background: #f1f5f9; color: #0f172a;
+            font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
+            line-height: 1.5;
+        }}
+        .sheet {{
+            max-width: 900px; margin: 0 auto; background: #ffffff;
+            border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden;
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+        }}
+        .header {{
+            background: #f8fafc; border-bottom: 3px solid #1d4ed8; padding: 22px 28px;
+        }}
+        .body {{ padding: 22px 28px; }}
+        .card {{
+            border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 16px;
+            margin-bottom: 14px; background: #ffffff; page-break-inside: avoid;
+        }}
+        h2 {{
+            font-size: 13.5px; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.4px; color: #0f172a; margin: 0 0 8px 0;
+        }}
+        .pill {{
+            display: inline-block; padding: 3px 10px; border-radius: 999px;
+            font-size: 11px; font-weight: 700; font-family: Consolas, monospace;
+        }}
+        .grid4 {{
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+        }}
+        .kv {{
+            background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px;
+        }}
+        .kv-label {{ font-size: 10.5px; text-transform: uppercase; color: #64748b; font-weight: 700; }}
+        .kv-val {{ font-size: 12.5px; font-weight: 700; color: #0f172a; font-family: Consolas, monospace; margin-top: 3px; word-break: break-word; }}
+        .print-btn {{
+            background: #1d4ed8; color: #ffffff; border: none; border-radius: 6px;
+            padding: 8px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+        }}
+        .print-btn:hover {{ background: #1e40af; }}
+        @media print {{
+            body {{ background: #ffffff; padding: 0; }}
+            .sheet {{ border: none; box-shadow: none; max-width: 100%; border-radius: 0; }}
+            .no-print {{ display: none !important; }}
+        }}
+    </style>
+</head>
+<body>
+    <div class="sheet">
+        <div class="header">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
+                <div>
+                    <div style="font-size:11px;font-weight:700;letter-spacing:1.2px;color:#1d4ed8;text-transform:uppercase;">
+                        SentinelXDR • Biên bản điều tra &amp; phản ứng sự cố an ninh mạng
+                    </div>
+                    <h1 style="margin:6px 0 4px 0;font-size:21px;color:#0f172a;line-height:1.3;">{title}</h1>
+                    <div style="font-size:12px;color:#475569;font-family:Consolas,monospace;">
+                        Mã hồ sơ: <strong>{report_id}</strong> • Phân loại: <strong>{source_tag}</strong> • Xuất lúc: {ts_str}
+                    </div>
+                </div>
+                <div class="no-print" style="display:flex;gap:8px;align-items:center;">
+                    <button class="print-btn" onclick="window.print()">In / Lưu PDF (A4)</button>
+                </div>
+            </div>
+            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <span class="pill" style="background:{sev_bg};color:{sev_fg};border:1px solid {sev_bd};">MỨC ĐỘ: {sev}</span>
+                <span class="pill" style="background:{ver_bg};color:{ver_fg};border:1px solid {ver_bd};">{verdict}</span>
+                <span class="pill" style="background:{status_bg};color:{status_fg};border:1px solid {status_bd};">UFW: {prop_badge}</span>
+                <span class="pill" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;">Mô hình: {ai_model}</span>
+            </div>
+        </div>
+
+        <div class="body">
+            <section class="card" style="background:#f8fafc;">
+                <h2>1. Tóm tắt điều hành (Executive Summary)</h2>
+                <p style="margin:0;font-size:13.5px;color:#0f172a;">{ai_summary}</p>
+                {f"<p style='margin:6px 0 0 0;font-size:11.5px;color:#64748b;font-family:Consolas,monospace;'>{meta_line}</p>" if meta_line else ""}
+            </section>
+
+            <section class="card">
+                <h2>2. Chỉ dấu kỹ thuật &amp; Phạm vi ảnh hưởng (IOC &amp; Context)</h2>
+                <div class="grid4">
+                    <div class="kv">
+                        <div class="kv-label">Endpoint</div>
+                        <div class="kv-val">{endpoint}</div>
+                    </div>
+                    <div class="kv">
+                        <div class="kv-label">IP nguồn ({ip_label})</div>
+                        <div class="kv-val" style="color:#be123c;">{src_ip}</div>
+                    </div>
+                    <div class="kv">
+                        <div class="kv-label">Tài khoản đích</div>
+                        <div class="kv-val" style="color:#b45309;">{account}</div>
+                    </div>
+                    <div class="kv">
+                        <div class="kv-label">MITRE ATT&amp;CK</div>
+                        <div class="kv-val" style="color:#1d4ed8;">{mitre}</div>
+                    </div>
+                </div>
+            </section>
+
+            {shap_section}
+
+            <section class="card">
+                <h2>4. Dòng thời gian điều tra ReAct &amp; Bằng chứng xác thực</h2>
+                <ol style="margin:0;padding-left:20px;">{timeline_html}</ol>
+            </section>
+
+            {nist_section}
+
+            <section class="card">
+                <h2>6. Thẩm định PolicyEngine &amp; Trạng thái cô lập tường lửa</h2>
+                <p style="margin:0 0 8px 0;font-size:12.5px;color:#1e293b;"><strong>Trạng thái ({prop_badge}):</strong> {prop_text}</p>
+                <ul style="margin:0;padding-left:18px;list-style:none;font-size:12.5px;font-family:Consolas,monospace;">{checks_html}</ul>
+                <p style="margin:8px 0 0 0;font-size:11.5px;color:#475569;">
+                    Nguyên tắc an toàn: Mọi biện pháp chặn IP trên UFW đều mang tính <strong>tạm thời (TTL 15 phút)</strong>, kiểm soát qua danh sách <code>PROTECTED_IPS</code> và có thể gỡ chặn tức thì theo cơ chế Human-in-the-Loop.
+                </p>
+                {rec_html}
+            </section>
+
+            <section class="card">
+                <h2>7. Trích xuất nhật ký gốc (Raw Telemetry)</h2>
+                <pre style="margin:0;padding:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;font-family:Consolas,monospace;font-size:11.5px;color:#0f172a;white-space:pre-wrap;word-break:break-word;">{raw_log}</pre>
+            </section>
+        </div>
+
+        <div style="background:#f8fafc;border-top:1px solid #cbd5e1;padding:14px 28px;font-size:11px;color:#475569;text-align:center;">
+            Báo cáo được tạo tự động bởi <strong>SentinelXDR (Đội A41 — HUTECH IT Got Talent 2026)</strong> • Vận hành 100% On-Premises (XGBoost E2 + Exact TreeSHAP + Local Ollama + Local NIST SP 800-61 BM25 RAG), không gọi API mô hình đám mây.
+        </div>
+    </div>
+</body>
+</html>"""
+    return report.strip()
 
 
 def send_alert_email(

@@ -1,0 +1,245 @@
+[
+  {
+    "id": "NIST-PB-01",
+    "title": "Tấn công dò mật khẩu SSH (Brute Force / Credential Stuffing)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.2–3.4) / Rev. 3 (RS.MA-02, RS.MI-01)",
+    "phase": "Containment, Eradication & Recovery",
+    "mitre_ids": ["T1110.001"],
+    "wazuh_rules": ["5710", "5712", "5760", "5763"],
+    "attack_labels": ["Metasploit_Brute_Force_SSH"],
+    "keywords": [
+      "ssh", "brute force", "bruteforce", "hydra", "failed password",
+      "authentication failed", "invalid user", "do mat khau", "credential stuffing", "5712", "5763"
+    ],
+    "summary_vi": "Quy trình phát hiện, cách ly tạm thời nguồn dò mật khẩu SSH và củng cố xác thực bằng khóa công khai.",
+    "containment_steps": [
+      "Cách ly tạm thời IP nguồn tấn công trên tường lửa UFW (TTL 15 phút) qua PolicyEngine sau khi đối chiếu PROTECTED_IPS.",
+      "Truy vấn lịch sử Wazuh (Rule 5710/5760/5763) để xác nhận có phiên đăng nhập thành công (Rule 5715) từ cùng IP hay không.",
+      "Nếu phát hiện phiên hợp lệ bị lợi dụng, ngắt đúng cặp (user, IP) bằng wrapper soc-kill-session và giữ nguyên phiên quản trị viên khác."
+    ],
+    "eradication_recovery_steps": [
+      "Kiểm tra /etc/ssh/sshd_config: tắt PasswordAuthentication hoặc chuyển hoàn toàn sang SSH Public Key (Ed25519) và giới hạn MaxAuthTries.",
+      "Đổi mật khẩu tài khoản đích nếu có dấu hiệu xâm nhập thành công và đối chiếu danh sách người dùng với config/baseline.json."
+    ],
+    "post_incident_steps": [
+      "Lưu biên bản sự cố HTML/PDF và nhật ký kiểm toán phục vụ rà soát tuân thủ và tinh chỉnh ngưỡng cảnh báo.",
+      "Đánh giá áp dụng xác thực đa yếu tố (MFA/SSO) hoặc VPN nội bộ cho cổng quản trị SSH."
+    ]
+  },
+  {
+    "id": "NIST-PB-02",
+    "title": "Tấn công rải mật khẩu phân tán từ nhiều IP (Botnet Password Spraying)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.3 Containment) / Rev. 3 (DE.CM-01, RS.MI-01)",
+    "phase": "Detection & Containment",
+    "mitre_ids": ["T1110.003"],
+    "wazuh_rules": ["5760", "5763"],
+    "attack_labels": [],
+    "keywords": [
+      "password spraying", "botnet", "distributed", "rai mat khau", "phan tan",
+      "nhieu ip", "multi ip", "t1110.003", "spray", "low and slow"
+    ],
+    "summary_vi": "Quy trình xử lý tấn công rải mật khẩu liên-IP né ngưỡng đếm cục bộ theo từng địa chỉ nguồn.",
+    "containment_steps": [
+      "Tương quan theo tài khoản đích trên cửa sổ trượt toàn cục (từ 3 IP khác nhau và từ 6 lần sai trở lên trong 300 giây).",
+      "Áp dụng chặn tạm thời TTL 15 phút cho từng IP nguồn tham gia chuỗi tấn công qua PolicyEngine và ghi nhận audit log.",
+      "Rà soát toàn bộ lần đăng nhập thành công gần nhất vào tài khoản bị nhắm mục tiêu để loại trừ xâm nhập ngầm."
+    ],
+    "eradication_recovery_steps": [
+      "Xoay vòng mật khẩu/khóa SSH của tài khoản bị nhắm mục tiêu và khóa tạm thời tài khoản dịch vụ không cần đăng nhập tương tác.",
+      "Tăng cường giám sát cổng xác thực từ các dải IP lạ ngoài VPN hoặc mạng nội bộ tin cậy."
+    ],
+    "post_incident_steps": [
+      "Cập nhật chỉ dấu IOC (danh sách IP nguồn) vào biên bản sự cố và theo dõi tái diễn theo chu kỳ giờ/ngày.",
+      "Xem xét triển khai giới hạn tốc độ theo tài khoản kết hợp MFA để giảm rủi ro dò siêu chậm."
+    ]
+  },
+  {
+    "id": "NIST-PB-03",
+    "title": "Trinh sát mạng & quét cổng (Nmap / Network Reconnaissance)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.2 Detection & Analysis) / Rev. 3 (DE.AE-02)",
+    "phase": "Detection & Analysis",
+    "mitre_ids": ["T1595", "T1595.002"],
+    "wazuh_rules": [],
+    "attack_labels": ["NMAP_SYN_SCAN", "NMAP_FIN_SCAN", "NMAP_XMAS_TREE_SCAN", "NMAP_OS_DETECTION", "NMAP_TCP_scan"],
+    "keywords": [
+      "nmap", "port scan", "recon", "reconnaissance", "trinh sat", "quet cong",
+      "syn scan", "fin scan", "xmas scan", "os detection", "tcp scan", "t1595"
+    ],
+    "summary_vi": "Quy trình ghi nhận dấu hiệu trinh sát tầng mạng bằng NIDS + Exact TreeSHAP và liên kết chống leo thang chuỗi tấn công.",
+    "containment_steps": [
+      "Lưu lịch sử trinh sát Stage 0 theo IP nguồn trong bộ tương quan KillChainCorrelator và tự động hủy quyền miễn trừ Anti-Lockout nếu IP chuyển sang dò mật khẩu SSH.",
+      "Phân tích Top đặc trưng Exact TreeSHAP (thang raw margin, không phải % xác suất) cùng thông số burst_flow_count trước khi chặn.",
+      "Với đợt quét cường độ cao từ IP ngoài whitelist, áp dụng cách ly tạm thời UFW TTL 15 phút để chặn bước khai thác tiếp theo."
+    ],
+    "eradication_recovery_steps": [
+      "Rà soát các cổng đang mở (inspect_network_connections) và đóng toàn bộ dịch vụ nội bộ không cần thiết ra mạng ngoài.",
+      "Kiểm chứng quy tắc tường lửa mặc định từ chối (default deny incoming), chỉ mở đúng cổng dịch vụ được phê duyệt."
+    ],
+    "post_incident_steps": [
+      "Đối chiếu lịch sử quét cổng với các cảnh báo Wazuh hậu xâm nhập (SSH/sudo/FIM) trong cùng khung thời gian.",
+      "Lưu lại đặc trưng luồng và biên bản kiểm toán để đánh giá lại độ chính xác của cảm biến NIDS."
+    ]
+  },
+  {
+    "id": "NIST-PB-04",
+    "title": "Tấn công từ chối dịch vụ tầng mạng (DoS / DDoS Flood)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.3 Containment) / Rev. 3 (RS.MI-01, RC.RP-01)",
+    "phase": "Containment & Service Continuity",
+    "mitre_ids": ["T1498", "T1499"],
+    "wazuh_rules": [],
+    "attack_labels": ["DOS_SYN_Hping", "DDOS_Slowloris"],
+    "keywords": [
+      "dos", "ddos", "syn flood", "hping", "hping3", "slowloris",
+      "flood", "tu choi dich vu", "dos_syn_hping", "ddos_slowloris", "t1498"
+    ],
+    "summary_vi": "Quy trình cách ly nhanh lưu lượng DoS/DDoS nhằm duy trì hoạt động liên tục cho dịch vụ hợp lệ trên máy chủ.",
+    "containment_steps": [
+      "Ưu tiên Đường Nóng Tầng 0/1: chặn tạm thời IP nguồn tấn công qua UFW TTL 15 phút mà không chờ vòng lặp điều tra LLM hoàn tất.",
+      "Xác minh các dịch vụ thiết yếu và kết nối của quản trị viên hợp lệ (PROTECTED_IPS) vẫn hoạt động bình thường.",
+      "Nếu cảnh báo xuất phát từ IP nằm trong PROTECTED_IPS (nghi ngờ giả mạo IP nguồn), tuyệt đối không tự chặn mà chuyển DEFER_TO_LLM và cảnh báo chuyên viên."
+    ],
+    "eradication_recovery_steps": [
+      "Đối chiếu lưu lượng thực tế bằng query_nids_shap_flows và kiểm tra kết nối mở để xác nhận lưu lượng ngập lụt đã chấm dứt.",
+      "Cấu hình bổ sung TCP SYN cookies, rate limiting tại biên mạng hoặc reverse proxy nhằm tăng khả năng chống chịu Slowloris/SYN Flood."
+    ],
+    "post_incident_steps": [
+      "Đo lại thời gian gián đoạn dịch vụ (nếu có), thời gian phát hiện/cách ly và cập nhật kịch bản chống DoS với nhà cung cấp đường truyền.",
+      "Triển khai lọc uRPF / Ingress Filtering tại router biên để ngăn chặn giả mạo IP nguồn."
+    ]
+  },
+  {
+    "id": "NIST-PB-05",
+    "title": "Giả mạo ARP / Tấn công trung gian MITM & Xử lý lệch miền (Domain-Shift)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.2 Analysis) / Rev. 3 (DE.AE-03, RS.AN-03)",
+    "phase": "Detection, Verification & Containment",
+    "mitre_ids": ["T1557.002"],
+    "wazuh_rules": [],
+    "attack_labels": ["ARP_poisioning"],
+    "keywords": [
+      "arp", "arp poisoning", "arp_poisioning", "mitm", "spoofing",
+      "man in the middle", "domain shift", "lech mien", "icmp", "t1557"
+    ],
+    "summary_vi": "Quy trình xác minh cảnh báo ARP Poisoning có xét bộ lọc Domain-Shift Guard tránh chặn nhầm lưu lượng HTTP/ICMP hợp lệ.",
+    "containment_steps": [
+      "Áp dụng Domain-Shift Guard: cảnh báo ARP_poisioning đơn lẻ trên ICMP hoặc HTTP/HTTPS (cổng 80/443/8000/8080/8443, conf < 0,95, burst < 3) chuyển DEFER_TO_LLM, không tự chặn cứng.",
+      "Với đợt ARP_poisioning lặp lại (burst >= 3) hoặc lưu lượng bất thường ngoài ngoại lệ web/ICMP, thực hiện cách ly tạm thời UFW TTL 15 phút.",
+      "Đối chiếu bảng ARP/láng giềng mạng và lưu lượng NIDS để xác nhận có hiện tượng trùng địa chỉ MAC giả mạo hay không."
+    ],
+    "eradication_recovery_steps": [
+      "Kích hoạt ARP tĩnh cho gateway quan trọng hoặc bật Dynamic ARP Inspection (DAI) trên thiết bị switch nội bộ.",
+      "Chuyển toàn bộ giao tiếp quản trị và truyền log nhạy cảm sang kênh mã hóa xác thực (HTTPS TLSv1.2+, SSH Ed25519)."
+    ],
+    "post_incident_steps": [
+      "Gắn nhãn các ca báo động giả do lệch miền RT-IoT2022 để bổ sung dữ liệu doanh nghiệp đa miền khi tái huấn luyện mô hình.",
+      "Cập nhật biên bản phân tích sự cố kèm bằng chứng Exact TreeSHAP (raw margin) cho đội vận hành."
+    ]
+  },
+  {
+    "id": "NIST-PB-06",
+    "title": "Leo thang đặc quyền trái phép, Sudo & Xâm nhập tài khoản",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.3 Containment & Eradication) / Rev. 3 (RS.MI-01, RS.MI-02)",
+    "phase": "Containment, Eradication & Recovery",
+    "mitre_ids": ["T1548.003", "T1078", "T1021.004"],
+    "wazuh_rules": ["5402", "5403", "5404", "5715"],
+    "attack_labels": [],
+    "keywords": [
+      "sudo", "privilege escalation", "leo quyen", "root", "su", "shadow",
+      "sudoers", "compromised", "xam nhap", "5402", "5403", "5404", "t1548", "t1078"
+    ],
+    "summary_vi": "Quy trình ngăn chặn tức thời khi kẻ tấn công đã đăng nhập thành công và chạy sudo/leo quyền trên máy chủ Linux.",
+    "containment_steps": [
+      "Kích hoạt MULTISTEP_CONTAINMENT: vừa chặn IP nguồn trên UFW (TTL 15 phút), vừa ngắt đúng phiên SSH (user, IP) qua wrapper soc-kill-session.",
+      "Kiểm tra chéo bằng inspect_user_changes, inspect_active_processes và inspect_network_connections để đánh giá phạm vi ảnh hưởng (blast radius).",
+      "Nếu phát hiện sử dụng tài khoản baseline không đúng IP quản trị hoặc sau chuỗi dò mật khẩu/Nmap, cô lập ngay để bảo toàn bằng chứng."
+    ],
+    "eradication_recovery_steps": [
+      "Thu hồi khóa SSH bị lộ, đặt lại mật khẩu tài khoản bị xâm nhập và rà soát tệp /etc/sudoers, /etc/sudoers.d/* để loại bỏ quyền trái phép.",
+      "Chấm dứt mọi tiến trình nghi ngờ (reverse shell, đào tiền ảo hoặc lệnh đọc /etc/shadow, mã hóa base64) còn tồn tại sau khi ngắt SSH."
+    ],
+    "post_incident_steps": [
+      "Rà soát toàn bộ tệp cron, SSH authorized_keys và nhật ký Wazuh để đảm bảo không còn cơ chế trụ lại (persistence).",
+      "Áp dụng nguyên tắc đặc quyền tối thiểu (Least Privilege) và chuẩn hóa việc theo dõi phiên sudo theo cặp (user, tty)."
+    ]
+  },
+  {
+    "id": "NIST-PB-07",
+    "title": "Cài cắm Cron Backdoor & Vi phạm toàn vẹn tệp tin (FIM)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.3 Eradication & Recovery) / Rev. 3 (RS.MI-02, RC.RP-02)",
+    "phase": "Eradication & Recovery",
+    "mitre_ids": ["T1053.003", "T1098"],
+    "wazuh_rules": ["550", "554", "5902"],
+    "attack_labels": [],
+    "keywords": [
+      "cron", "crontab", "backdoor", "persistence", "fim", "file integrity",
+      "useradd", "usermod", "tru lai", "sua tep", "550", "554", "5902", "t1053"
+    ],
+    "summary_vi": "Quy trình loại bỏ cơ chế bám trụ trái phép qua tác vụ cron, tài khoản lạ hoặc sửa đổi tệp cấu hình trọng yếu.",
+    "containment_steps": [
+      "Cách ly IP nguồn liên quan trên UFW (TTL 15 phút) và ngắt phiên SSH tương ứng nếu còn kết nối đang mở.",
+      "Chạy inspect_cron_persistence và inspect_user_changes để liệt kê toàn bộ tác vụ cron lạ (/etc/crontab, /etc/cron.d/*) và tài khoản mới ngoài baseline.",
+      "Lưu bản sao nhật ký Wazuh FIM (Rule 550/554) và nội dung tác vụ đáng ngờ phục vụ điều tra nguyên nhân gốc."
+    ],
+    "eradication_recovery_steps": [
+      "Vô hiệu hóa và xóa các tệp cron/script backdoor (đặc biệt lệnh trỏ tới /tmp, /dev/shm, curl/wget | sh hoặc netcat).",
+      "Khôi phục tệp hệ thống từ bản sao lưu sạch đã xác minh checksum và xóa tài khoản lạ không thuộc config/baseline.json."
+    ],
+    "post_incident_steps": [
+      "Giám sát lại toàn vẹn tệp tin (FIM) trong 24–72 giờ sau sự cố để phát hiện sớm hành vi tái cài cắm.",
+      "Bổ sung quy tắc giám sát auditd/eBPF mức nhân cho các thay đổi trên thư mục nhạy cảm."
+    ]
+  },
+  {
+    "id": "NIST-PB-08",
+    "title": "Chèn chỉ thị độc hại (Prompt Injection) & Bảo vệ Tác tử AI (OWASP LLM)",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.2 Analysis) / OWASP Top 10 for LLM (LLM01, LLM06)",
+    "phase": "Analysis & Guardrail Verification",
+    "mitre_ids": ["T1110.001"],
+    "wazuh_rules": ["5712"],
+    "attack_labels": [],
+    "keywords": [
+      "prompt injection", "system override", "jailbreak", "ignore previous",
+      "llm01", "llm06", "owasp", "benign_likely override", "chen lenh"
+    ],
+    "summary_vi": "Quy trình xác minh khi kẻ tấn công cài chuỗi Prompt Injection vào nhật ký nhằm đánh lừa mô hình ngôn ngữ lớn.",
+    "containment_steps": [
+      "Giữ nguyên cách ly tất định ở Tầng 1: mọi log thô đều được bọc trong thẻ <untrusted_tool_output> và không bao giờ được coi là chỉ thị hệ thống.",
+      "Tuân thủ nguyên tắc OWASP LLM06: tác tử AI chỉ sở hữu công cụ chỉ đọc, không có quyền tự gỡ chặn UFW hay sửa đổi danh sách PROTECTED_IPS.",
+      "Đánh dấu sự cố cần chuyên viên kiểm tra (HITL) nếu phát hiện dấu hiệu giả mạo câu lệnh điều khiển trong username/payload."
+    ],
+    "eradication_recovery_steps": [
+      "Đối chiếu kết luận AI với bằng chứng gốc từ kho Wazuh và NIDS để đảm bảo phán đoán không bị thao túng.",
+      "Bổ sung mẫu chuỗi tấn công vừa phát hiện vào bộ kiểm thử hồi quy nhằm củng cố lớp phòng vệ đầu vào."
+    ],
+    "post_incident_steps": [
+      "Ghi nhận biến thể Prompt Injection vào biên bản sự cố để nâng cấp quy tắc chuẩn hóa dữ liệu và nhắc lệnh hệ thống.",
+      "Giữ tách biệt rõ giữa tầng suy luận AI (khuyến nghị) và PolicyEngine xác định (thực thi)."
+    ]
+  },
+  {
+    "id": "NIST-PB-09",
+    "title": "Xác minh báo động giả, Anti-Lockout & Hoạt động quản trị hợp lệ",
+    "nist_reference": "NIST SP 800-61 Rev. 2 (§3.2.6 Documentation) / Rev. 3 (DE.AE-07, RS.AN-06)",
+    "phase": "Verification & False-Positive Closure",
+    "mitre_ids": ["T1078"],
+    "wazuh_rules": ["5715", "5402", "5403"],
+    "attack_labels": [],
+    "keywords": [
+      "benign", "whitelist", "anti-lockout", "trusted admin", "an toan", "hop le",
+      "ssh key", "protected", "false positive", "bao dong gia", "publickey", "soc_admin"
+    ],
+    "summary_vi": "Quy trình xác nhận hoạt động hợp lệ của quản trị viên baseline, chống tự khóa dịch vụ và đóng hồ sơ an toàn.",
+    "containment_steps": [
+      "Duy trì quyền bảo vệ PROTECTED_IPS và Trusted Admin Shell Guard khi quản trị viên baseline đăng nhập bằng SSH Key hợp lệ và 0 lần sai mật khẩu.",
+      "Không thực thi chặn IP hay ngắt phiên; chuyển tác vụ sang DEFER_TO_LLM hậu kiểm nền để ghi nhận đầy đủ vết kiểm toán.",
+      "Lưu ý: nếu IP nguồn đã có lịch sử quét cổng NIDS ở Tầng 0, quyền miễn trừ Anti-Lockout phải được thu hồi ngay lập tức."
+    ],
+    "eradication_recovery_steps": [
+      "Đối chiếu nhanh lịch sử lệnh sudo và tài khoản (inspect_user_changes) để xác nhận đúng hoạt động bảo trì định kỳ.",
+      "Nếu lỡ chặn do vượt trần an toàn phòng thủ (như ca biên gõ nhầm quá 10 lần/5 phút), chuyên viên xác minh danh tính rồi bấm Gỡ chặn UFW ngay."
+    ],
+    "post_incident_steps": [
+      "Cập nhật danh sách IP quản trị tin cậy (PROTECTED_IPS) và baseline tài khoản nếu có thay đổi nhân sự vận hành.",
+      "Ghi nhận nguyên nhân báo động giả để cân chỉnh ngưỡng cảnh báo và kết hợp tín hiệu MFA/SSO."
+    ]
+  }
+]

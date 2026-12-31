@@ -721,6 +721,71 @@ def cmd_test_email(args):
 
         print(f"   Bản tin dự phòng được lưu tại: {res.get('preview_path')}")
 
+def cmd_test_telegram(args):
+    """Dò TELEGRAM_CHAT_ID hoặc gửi thử nghiệm cảnh báo HITL qua Telegram Bot."""
+    from integrations.telegram_bot import get_telegram_config, detect_telegram_chat_id, send_test_telegram
+
+    cfg = get_telegram_config()
+    if getattr(args, "detect_chat_id", False) or (cfg.get("bot_token") and not (args.chat_id or cfg.get("chat_id"))):
+        print("[*] Đang kiểm tra tin nhắn /start gần đây gửi tới Telegram Bot...")
+        res = detect_telegram_chat_id()
+        if not res.get("ok"):
+            print(f"🛑 Lỗi dò TELEGRAM_CHAT_ID: {res.get('error')}")
+            return
+        chats = res.get("chats") or []
+        if not chats:
+            print("ℹ️ Chưa thấy tin nhắn nào gửi tới Bot.")
+            print("   👉 Hãy mở Bot trên Telegram, bấm Start (hoặc gửi /start), rồi chạy lại lệnh này!")
+            return
+        print("✅ Đã tìm thấy Chat ID sau (hãy dán vào TELEGRAM_CHAT_ID trong file .env):")
+        for c in chats:
+            print(f"   • TELEGRAM_CHAT_ID={c['chat_id']}  (Tên: {c['first_name']} | @{c['username'] or 'N/A'} | Tin cuối: {c['text']!r})")
+        return
+
+    target = args.chat_id or cfg.get("chat_id")
+    print("[*] Đang gửi cảnh báo thử nghiệm XDR kèm nút duyệt HITL qua Telegram...")
+    print(f"    Chat ID đích: {target or '(Chưa cấu hình trong .env)'}")
+    print(f"    Trạng thái:   {'BẬT (Live Telegram API)' if cfg.get('enabled') else 'TẮT (TELEGRAM_ALERT_ENABLED=false)'}\n")
+    res = send_test_telegram(chat_id=target)
+    if res.get("status") == "sent":
+        print(f"✅ Gửi cảnh báo Telegram thành công! (chat_id={res.get('chat_id')}, message_id={res.get('message_id')})")
+    elif res.get("status") == "skipped":
+        print(f"ℹ️ Đã bỏ qua gửi Telegram: {res.get('reason')}")
+    else:
+        print(f"🛑 Lỗi gửi Telegram: {res.get('error')}")
+
+
+def cmd_telegram_listen(args):
+    """Chạy độc lập luồng lắng nghe nút bấm HITL & lệnh /status, /blocks từ Telegram."""
+    import time
+    from integrations.telegram_bot import get_telegram_config, TelegramHITLPoller
+
+    cfg = get_telegram_config()
+    if not cfg.get("enabled"):
+        print("ℹ️ TELEGRAM_ALERT_ENABLED=false trong .env — hãy đặt thành true trước khi chạy.")
+        return
+    if not cfg.get("bot_token") or not cfg.get("allowed_chat_ids"):
+        print("🛑 Thiếu TELEGRAM_BOT_TOKEN hoặc TELEGRAM_CHAT_ID trong .env.")
+        return
+    poller = TelegramHITLPoller(test_mode=getattr(args, "test_mode", False))
+    if not poller.start():
+        print("🛑 Không khởi động được TelegramHITLPoller.")
+        return
+    print("=" * 68)
+    print("📲 SENTINELXDR TELEGRAM HITL LISTENER ĐANG CHẠY")
+    print(f"   Chat ID được phép: {', '.join(sorted(cfg['allowed_chat_ids']))}")
+    print(f"   Chế độ thực thi:   {'TEST MODE (không gọi UFW thật)' if args.test_mode else 'LIVE UFW (qua PolicyEngine)'}")
+    print("   Lệnh trên Bot:     /status | /blocks | bấm nút [Gỡ chặn] / [Giữ chặn]")
+    print("   Nhấn Ctrl+C để dừng.")
+    print("=" * 68)
+    try:
+        while True:
+            time.sleep(1.0)
+    except KeyboardInterrupt:
+        poller.stop()
+        print("\n✅ Đã dừng Telegram HITL Listener.")
+
+
 def cmd_ui(args):
 
     """Khởi chạy Giao diện Web Dashboard (Streamlit)."""
@@ -807,6 +872,24 @@ def main():
     p_email.add_argument("--to", type=str, default=None, help="Địa chỉ email nhận thử nghiệm (mặc định: đọc từ .env)")
 
     p_email.set_defaults(func=cmd_test_email)
+
+    # Lệnh: test-telegram (Dò Chat ID & gửi thử nghiệm Telegram HITL)
+
+    p_tg = subparsers.add_parser("test-telegram", help="Dò TELEGRAM_CHAT_ID hoặc gửi cảnh báo thử nghiệm Telegram HITL")
+
+    p_tg.add_argument("--chat-id", type=str, default=None, help="Chat ID đích thử nghiệm (mặc định: đọc từ .env)")
+
+    p_tg.add_argument("--detect-chat-id", action="store_true", help="Tự động dò TELEGRAM_CHAT_ID từ tin nhắn /start gửi tới Bot")
+
+    p_tg.set_defaults(func=cmd_test_telegram)
+
+    # Lệnh: telegram-listen (Chạy độc lập luồng nhận nút bấm HITL)
+
+    p_tgl = subparsers.add_parser("telegram-listen", help="Chạy độc lập bộ lắng nghe nút bấm HITL & lệnh /status, /blocks từ Telegram")
+
+    p_tgl.add_argument("--test-mode", action="store_true", help="Chế độ kiểm thử (không gọi UFW thật)")
+
+    p_tgl.set_defaults(func=cmd_telegram_listen)
 
     # Lệnh: scan
 

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html class="dark h-full" lang="vi">
+<html class="light h-full" lang="vi">
 <head>
   <meta charset="utf-8">
   <meta content="width=device-width, initial-scale=1.0" name="viewport">
-  <title>Bàn điều khiển tác chiến AI SOC - Wazuh SIEM & ReAct Agent</title>
+  <title>SentinelXDR • Trung tâm Điều hành An ninh mạng Đa tầng</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script data-purpose="tailwind-config">
     tailwind.config = {
@@ -121,6 +121,155 @@
       background-color: #162035 !important;
     }
   </style>
+  <style data-purpose="light-mode-theme">
+    /* Chế độ Sáng tương phản cao (mặc định tối ưu máy chiếu hội trường ban ngày) */
+    html.light, html.light body {
+      background-color: #f1f5f9 !important;
+      color: #0f172a !important;
+    }
+    html.light header {
+      background-color: rgba(255, 255, 255, 0.96) !important;
+      border-color: #cbd5e1 !important;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06) !important;
+    }
+    html.light .bg-soc-bg { background-color: #f1f5f9 !important; }
+    html.light .bg-soc-surface,
+    html.light .bg-soc-surface\/90,
+    html.light .bg-soc-surface\/80,
+    html.light .bg-soc-surface\/60,
+    html.light .bg-soc-surface\/50 { background-color: #f8fafc !important; }
+    html.light .bg-soc-card,
+    html.light .bg-soc-card\/90,
+    html.light .bg-soc-card\/80 {
+      background-color: #ffffff !important;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.07);
+    }
+    html.light .bg-soc-cardHover,
+    html.light .hover\:bg-soc-cardHover:hover { background-color: #eff6ff !important; }
+    html.light .hover\:bg-soc-border:hover { background-color: #e2e8f0 !important; }
+    html.light .border-soc-border,
+    html.light .border-soc-border\/80,
+    html.light .border-soc-border\/60 { border-color: #cbd5e1 !important; }
+
+    /* Chữ độ tương phản cao */
+    html.light .text-white { color: #0f172a !important; }
+    html.light .text-slate-200 { color: #1e293b !important; }
+    html.light .text-slate-300 { color: #334155 !important; }
+    html.light .text-slate-400,
+    html.light .text-slate-500 { color: #475569 !important; }
+    html.light input::placeholder { color: #64748b !important; }
+
+    /* Giữ chữ trắng sắc nét trên các nút hành động màu đặc */
+    html.light button.bg-rose-600,
+    html.light button.bg-rose-600 span,
+    html.light button.bg-emerald-700,
+    html.light button.bg-emerald-700 span,
+    html.light button.bg-blue-600,
+    html.light button.bg-blue-600 span { color: #ffffff !important; }
+
+    /* Nhấn màu ngữ nghĩa cho Light Mode */
+    html.light .bg-blue-950\/25,
+    html.light .bg-blue-950\/30 {
+      background-color: #eff6ff !important;
+      border-color: #93c5fd !important;
+    }
+    html.light .bg-blue-500\/20 { background-color: #dbeafe !important; border-color: #93c5fd !important; }
+    html.light .text-blue-400,
+    html.light .text-blue-300 { color: #1d4ed8 !important; }
+
+    html.light .bg-cyan-950\/20 {
+      background-color: #ecfeff !important;
+      border-color: #67e8f9 !important;
+    }
+    html.light .bg-cyan-500\/20,
+    html.light .bg-cyan-500\/15 { background-color: #cffafe !important; border-color: #22d3ee !important; }
+    html.light .text-cyan-300,
+    html.light .text-cyan-200 { color: #0e7490 !important; }
+
+    html.light .bg-rose-950\/80,
+    html.light .bg-rose-950\/40,
+    html.light .bg-rose-950\/20,
+    html.light .bg-rose-950\/30,
+    html.light .bg-rose-500\/20 {
+      background-color: #ffe4e6 !important;
+      border-color: #fda4af !important;
+    }
+    html.light .text-rose-500,
+    html.light .text-rose-400,
+    html.light .text-rose-300,
+    html.light .text-rose-200 { color: #be123c !important; }
+
+    html.light .bg-amber-950\/80,
+    html.light .bg-amber-950\/40,
+    html.light .bg-amber-500\/20 {
+      background-color: #fef3c7 !important;
+      border-color: #fcd34d !important;
+    }
+    html.light .text-amber-400,
+    html.light .text-amber-300 { color: #b45309 !important; }
+
+    html.light .bg-emerald-950\/40,
+    html.light .bg-emerald-950\/80,
+    html.light .bg-emerald-500\/20,
+    html.light .bg-emerald-500\/15 {
+      background-color: #d1fae5 !important;
+      border-color: #6ee7b7 !important;
+    }
+    html.light .text-emerald-400,
+    html.light .text-emerald-300 { color: #047857 !important; }
+
+    html.light .bg-slate-800,
+    html.light .bg-slate-800\/90,
+    html.light .bg-slate-700\/40 {
+      background-color: #e2e8f0 !important;
+      border-color: #cbd5e1 !important;
+    }
+
+    html.light .selected-incident-border {
+      border-left: 4px solid #dc2626 !important;
+      background-color: #fff1f2 !important;
+      border-color: #fda4af !important;
+    }
+    html.light .glow-red { box-shadow: none !important; }
+    html.light .glow-green { box-shadow: none !important; }
+
+    /* Hộp Raw Syslog & Terminal nền Sáng siêu nét khi chiếu máy chiếu */
+    html.light pre.bg-black\/60 {
+      background-color: #f8fafc !important;
+      border-color: #cbd5e1 !important;
+    }
+    html.light #raw-log-block { color: #9f1239 !important; font-weight: 500; }
+    html.light #terminal-output {
+      background-color: #f8fafc !important;
+      border-top-color: #cbd5e1 !important;
+      color: #0f172a !important;
+    }
+    html.light .terminal-maximized {
+      background: #f1f5f9 !important;
+      box-shadow: none !important;
+    }
+    html.light #terminal-output .log-row { color: #1e293b; }
+    html.light #terminal-output .log-row[data-level="CRIT"] {
+      background-color: #fff1f2 !important;
+      border-color: #fecdd3 !important;
+      color: #881337 !important;
+    }
+    html.light #terminal-output .log-row[data-level="AUDIT"] { color: #065f46 !important; font-weight: 500; }
+    html.light #shap-bars-container .bg-rose-500\/85 { background-color: #e11d48 !important; }
+    html.light #shap-bars-container .bg-cyan-400\/80 { background-color: #0284c7 !important; }
+    html.light #toast-notification > div {
+      background-color: #ffffff !important;
+      border-color: #cbd5e1 !important;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.14) !important;
+    }
+    html.light #level-dropdown-menu {
+      background-color: #ffffff !important;
+      border-color: #cbd5e1 !important;
+    }
+    html.light ::-webkit-scrollbar-track { background: #e2e8f0; }
+    html.light ::-webkit-scrollbar-thumb { background: #94a3b8; }
+    html.light ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+  </style>
 </head>
 <body class="h-screen max-h-screen overflow-hidden flex flex-col antialiased selection:bg-rose-500 selection:text-white bg-[#070b14] text-[#cbd5e1]">
 
@@ -163,6 +312,9 @@
       </div>
       <span class="text-[10.5px] font-mono text-slate-300 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="ollama-status-pill">Ollama: ...</span>
       <span class="text-[10.5px] font-mono text-slate-400 bg-soc-card px-2 py-0.5 rounded border border-soc-border badge-pill" id="last-sync-time">Cập nhật: --:--:--</span>
+      <button type="button" id="theme-toggle-btn" class="inline-flex items-center gap-1 bg-soc-card hover:bg-soc-border text-slate-200 border border-soc-border px-2 py-0.5 rounded text-[10.5px] font-mono font-semibold transition cursor-pointer badge-pill" title="Chuyển đổi giao diện Sáng / Tối">
+        <span id="theme-toggle-label">☀ Sáng</span>
+      </button>
       <button class="inline-flex items-center gap-1.5 bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border border-rose-600/40 px-2.5 py-0.5 rounded text-[10.5px] font-medium transition cursor-pointer badge-pill ring-1 ring-rose-500" id="live-mode-toggle" title="Bật/tắt tự động làm mới dữ liệu mỗi 3 giây">
         <span id="live-dot" class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0 self-center"></span>
         <span id="live-mode-label" class="leading-none self-center">Trực ca (3s): BẬT</span>
@@ -179,7 +331,7 @@
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-slate-500">
       <div>
         <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Phiên điều tra ReAct</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap" id="stat-react-sub">Nguồn: runs/</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap" id="stat-react-sub">Điều tra AI tự động</p>
       </div>
       <span class="text-xl font-bold text-white tracking-tight font-mono ml-2" id="stat-incidents">00</span>
     </div>
@@ -193,7 +345,7 @@
     <div class="bg-soc-card border border-soc-border rounded-lg px-3 py-1.5 flex items-center justify-between transition hover:border-amber-500/50">
       <div>
         <p class="text-[10px] font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">IP đang chặn UFW</p>
-        <p class="text-[10px] text-slate-400 whitespace-nowrap">runs/active_blocks.json</p>
+        <p class="text-[10px] text-slate-400 whitespace-nowrap">Cách ly tạm thời TTL 15 phút</p>
       </div>
       <span class="text-xl font-bold text-amber-400 tracking-tight font-mono ml-2" id="stat-blocked">00</span>
     </div>
@@ -222,7 +374,7 @@
       <div class="p-2 space-y-1.5 overflow-y-auto flex-1 min-h-0" id="incident-list-container"></div>
 
       <div class="p-1.5 bg-soc-surface/80 border-t border-soc-border text-center flex-shrink-0">
-        <p class="text-[10px] text-slate-400 font-mono whitespace-nowrap" id="queue-footer-text">Nguồn: runs/run_*.json • wazuh_alerts.jsonl • nids_alerts.jsonl</p>
+        <p class="text-[10px] text-slate-400 font-mono whitespace-nowrap" id="queue-footer-text">Hợp nhất đa tầng: ReAct • NIDS TreeSHAP • Wazuh SIEM • NIST RAG</p>
       </div>
     </section>
 
@@ -250,6 +402,9 @@
           </button>
           <button class="text-xs bg-soc-surface hover:bg-soc-border border border-soc-border px-2.5 py-1 rounded text-slate-300 font-mono flex items-center gap-1.5 cursor-pointer badge-pill transition" id="btn-copy-ioc">
             Sao chép IOC
+          </button>
+          <button class="text-xs bg-blue-600 hover:bg-blue-700 text-white border border-blue-700 px-2.5 py-1 rounded font-mono font-semibold flex items-center gap-1.5 cursor-pointer badge-pill transition shadow-sm" id="btn-export-report" title="Xuất biên bản điều tra HTML A4 (mở để In / Lưu PDF)">
+            Xuất Biên bản
           </button>
         </div>
       </div>
@@ -335,6 +490,16 @@
 
             <p class="text-[10.5px] text-slate-300 leading-snug" id="response-proposal-text">--</p>
             <div class="space-y-1 font-mono text-[10px]" id="response-checks-list"></div>
+
+            <!-- Local RAG: Sổ tay ứng phó chuẩn NIST SP 800-61 -->
+            <div class="hidden mt-1.5 p-2 rounded border border-blue-500/35 bg-blue-950/25 space-y-1" id="nist-playbook-box">
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                <span class="text-[9.5px] font-bold text-blue-400 font-mono uppercase">Sổ tay NIST SP 800-61 (Local RAG)</span>
+                <span class="text-[8.5px] font-mono px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 badge-pill" id="nist-pb-badge">--</span>
+              </div>
+              <p class="text-[10px] font-semibold text-white leading-tight" id="nist-pb-title">--</p>
+              <ul class="text-[9.5px] text-slate-300 space-y-0.5 pl-3 list-disc leading-snug" id="nist-pb-steps"></ul>
+            </div>
           </div>
 
           <div class="pt-2 border-t border-soc-border/60 space-y-1 flex-shrink-0">
@@ -498,7 +663,7 @@
     document.getElementById('stat-incidents').textContent = pad2(stats.react_runs_count);
     document.getElementById('stat-react-sub').textContent = stats.avg_tool_calls > 0
       ? `TB ${stats.avg_tool_calls} tool/ca (ReAct)`
-      : 'Nguồn: runs/';
+      : 'Điều tra AI tự động';
     document.getElementById('stat-high').textContent = pad2(stats.high_severity_count);
     document.getElementById('stat-blocked').textContent = pad2(stats.active_blocks_count);
     const wCnt = Number(stats.wazuh_alerts_count || 0);
@@ -594,7 +759,11 @@
     sevBadge.textContent = data.severity;
     sevBadge.className = `text-[10px] font-bold px-2 py-0.5 rounded border font-mono tracking-wider badge-pill ${data.severityClass}`;
     document.getElementById('detail-meta').textContent = data.meta;
-    document.getElementById('detail-source-badge').textContent = data.sourceTag ? `${data.sourceTag} | ${data.sourceLabel}` : data.sourceLabel;
+    const cleanSource = String(data.sourceLabel || '')
+      .replace('Phiên: runs/', 'Phiên ReAct: ')
+      .replace('Cảm biến: runs/nids_alerts.jsonl', 'Cảm biến NIDS XGBoost + TreeSHAP')
+      .replace('Cảnh báo: runs/wazuh_alerts.jsonl', 'Kho sự kiện Wazuh SIEM');
+    document.getElementById('detail-source-badge').textContent = data.sourceTag ? `${data.sourceTag} | ${cleanSource}` : cleanSource;
 
     const shapPanel = document.getElementById('nids-shap-panel');
     const shapBars = document.getElementById('shap-bars-container');
@@ -689,6 +858,31 @@
       row.append(ic, tx);
       checksDiv.appendChild(row);
     });
+
+    const nistBox = document.getElementById('nist-playbook-box');
+    const nistStepsUl = document.getElementById('nist-pb-steps');
+    if (nistBox && nistStepsUl) {
+      const pb = data.nistPlaybook;
+      if (pb && pb.id) {
+        nistBox.classList.remove('hidden');
+        const latTxt = pb.latency_ms != null ? ` • ${pb.latency_ms}ms` : '';
+        document.getElementById('nist-pb-badge').textContent = `${pb.id}${latTxt}`;
+        document.getElementById('nist-pb-title').textContent = pb.title || pb.nist_reference || '';
+        nistStepsUl.innerHTML = '';
+        const stepsToShow = [
+          ...(pb.containment_steps || []).slice(0, 2),
+          ...(pb.eradication_recovery_steps || []).slice(0, 1),
+        ];
+        stepsToShow.forEach(s => {
+          const li = document.createElement('li');
+          li.textContent = s;
+          nistStepsUl.appendChild(li);
+        });
+      } else {
+        nistBox.classList.add('hidden');
+        nistStepsUl.innerHTML = '';
+      }
+    }
 
     const primaryBtn = document.getElementById('btn-approve-block');
     document.getElementById('btn-primary-text').textContent = data.primaryBtnText;
@@ -823,6 +1017,62 @@
     const ip = document.getElementById('meta-src-ip').querySelector('span').textContent;
     navigator.clipboard?.writeText(ip);
     showNotification('ĐÃ SAO CHÉP IOC', `Đã lưu IOC (${ip}) vào bộ nhớ tạm.`, true);
+  });
+
+  document.getElementById('btn-export-report').addEventListener('click', async () => {
+    const inc = (CURRENT_STATE.incidents || []).find(i => i.id === SELECTED_ID);
+    if (!inc) return;
+    if (!window.__SOC_API_BASE__) {
+      showNotification('CHƯA KẾT NỐI API', 'Khởi chạy qua Streamlit để xuất biên bản HTML.', false);
+      return;
+    }
+    try {
+      const resp = await fetch(`${window.__SOC_API_BASE__}/api/export-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-UI-Token': window.__SOC_API_TOKEN__ },
+        body: JSON.stringify({ incident: inc })
+      });
+      const res = await resp.json();
+      if (!res.ok) {
+        showNotification('LỖI XUẤT BIÊN BẢN', res.message || 'Không thể tạo biên bản.', false);
+        return;
+      }
+      if (res.html) {
+        const blob = new Blob([res.html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = res.filename || 'SentinelXDR_Report.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      showNotification('ĐÃ XUẤT BIÊN BẢN', `${res.filename} — mở file để In / Lưu PDF (A4).`, true);
+    } catch (e) {
+      showNotification('LỖI XUẤT BIÊN BẢN', String(e), false);
+    }
+  });
+
+  // Theme switcher (Light Mode mặc định cho máy chiếu hội trường / Dark Mode tùy chọn)
+  function applyTheme(theme) {
+    const mode = theme === 'dark' ? 'dark' : 'light';
+    const root = document.documentElement;
+    root.classList.remove('light', 'dark');
+    root.classList.add(mode);
+    const lbl = document.getElementById('theme-toggle-label');
+    if (lbl) lbl.textContent = mode === 'light' ? '☀ Sáng' : '☾ Tối';
+    try { localStorage.setItem('sentinelxdr_theme', mode); } catch (_) {}
+  }
+  let initialTheme = 'light';
+  try {
+    const saved = localStorage.getItem('sentinelxdr_theme');
+    if (saved === 'dark' || saved === 'light') initialTheme = saved;
+  } catch (_) {}
+  applyTheme(initialTheme);
+  document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+    const next = document.documentElement.classList.contains('light') ? 'dark' : 'light';
+    applyTheme(next);
   });
 
   document.getElementById('live-mode-toggle').addEventListener('click', (e) => {

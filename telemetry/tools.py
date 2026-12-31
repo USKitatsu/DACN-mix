@@ -7,9 +7,11 @@ from collections import Counter
 try:
     from telemetry.read_logs import run_fixed_command
     from telemetry.log_parser import parse_log
+    from core.nist_rag import search_nist_playbook
 except ImportError:
     from read_logs import run_fixed_command
     from log_parser import parse_log
+    from nist_rag import search_nist_playbook
 
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 IGNORED_USERS = {"agent_soc"}
@@ -651,6 +653,46 @@ def query_nids_shap_flows(src_ip=None, limit=20):
         return _err(tool, ex)
 
 
+# ---------- Tool 8: Tra cứu Sổ tay NIST SP 800-61 cục bộ (Local BM25 RAG) ----------
+def lookup_nist_playbook(query="", mitre_id=None, top_k=2):
+    """
+    Tra cứu hướng dẫn ứng phó chuẩn NIST SP 800-61 từ kho sổ tay cục bộ bằng Okapi BM25
+    (100% On-Premises, Zero-Trust chỉ đọc, không gọi API đám mây).
+    """
+    tool = "lookup_nist_playbook"
+    try:
+        q = str(query or "").strip()
+        m_id = str(mitre_id or "").strip()
+        if not q and not m_id:
+            return _err(tool, "Cần truyền query hoặc mitre_id để tra cứu sổ tay NIST SP 800-61")
+
+        eff_k = max(1, min(int(top_k or 2), 2))
+        res = search_nist_playbook(
+            query=q,
+            mitre_ids=[m_id] if m_id else None,
+            top_k=eff_k,
+        )
+        compact_matches = []
+        for pb in res.get("matches") or []:
+            compact_matches.append({
+                "id": pb.get("id"),
+                "title": pb.get("title"),
+                "nist_reference": pb.get("nist_reference"),
+                "mitre_ids": pb.get("mitre_ids") or [],
+                "containment_steps": (pb.get("containment_steps") or [])[:2],
+                "eradication_recovery_steps": (pb.get("eradication_recovery_steps") or [])[:2],
+                "score": pb.get("score"),
+            })
+        return _ok(tool, {
+            "source": res.get("source"),
+            "endpoint_queried": "None (Zero-Trust Local BM25 RAG - NIST SP 800-61)",
+            "latency_ms": res.get("latency_ms"),
+            "matches": compact_matches,
+        })
+    except Exception as ex:
+        return _err(tool, ex)
+
+
 # Danh mục các công cụ điều tra của Agent (Read-Only)
 INVESTIGATION_TOOLS = {
     "search_auth_logs": search_auth_logs,
@@ -661,6 +703,7 @@ INVESTIGATION_TOOLS = {
     "inspect_active_processes": inspect_active_processes,
     "inspect_network_connections": inspect_network_connections,
     "inspect_cron_persistence": inspect_cron_persistence,
+    "lookup_nist_playbook": lookup_nist_playbook,
 }
 
 # Danh mục các công cụ phản ứng (Active Response - Cần thẩm định Policy & HITL)

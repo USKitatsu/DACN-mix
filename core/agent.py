@@ -24,6 +24,7 @@ ALLOWED_ARGS = {
     "inspect_active_processes": {"limit"},
     "inspect_network_connections": set(),
     "inspect_cron_persistence": set(),
+    "lookup_nist_playbook": {"query", "mitre_id", "top_k"},
 }
 VERDICTS = {"malicious_activity_likely", "suspicious_needs_more_data", "benign_likely", "insufficient_data"}
 SEVERITIES = {"info", "low", "medium", "high", "critical"}
@@ -68,6 +69,7 @@ TOOLS
 - inspect_active_processes(limit: integer 5-20): top running processes and heuristic checks for reverse shells or cryptominers.
 - inspect_network_connections(): active listening ports and established network connections (detect C2 or active attacker sessions).
 - inspect_cron_persistence(): system crontabs and periodic scripts to detect unauthorized persistence backdoors.
+- lookup_nist_playbook(query: string, mitre_id: string or null, top_k: integer 1-2): queries local NIST SP 800-61 incident playbooks (Zero-Trust Local BM25 RAG) for standard containment & recovery steps.
 
 OUTPUT: Return exactly ONE valid JSON object in one of two forms (no markdown fences, no extra prose outside JSON).
 Form 1, reason and call a tool:
@@ -168,6 +170,7 @@ def build_user_prompt(alert, steps, must_conclude, max_steps=None, min_steps=Non
         "inspect_active_processes",
         "inspect_network_connections",
         "inspect_cron_persistence",
+        "lookup_nist_playbook",
     ]
     if has_nids_ctx:
         if alert.get("source") == "nids_xgboost_shap":
