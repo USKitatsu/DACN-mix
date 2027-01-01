@@ -488,18 +488,19 @@
               <span class="text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono badge-pill" id="response-proposal-badge">--</span>
             </div>
 
-            <p class="text-[10.5px] text-slate-300 leading-snug" id="response-proposal-text">--</p>
-            <div class="space-y-1 font-mono text-[10px]" id="response-checks-list"></div>
+            <p class="text-[10px] text-slate-300 leading-snug line-clamp-2" id="response-proposal-text">--</p>
 
-            <!-- Local RAG: Sổ tay ứng phó chuẩn NIST SP 800-61 -->
-            <div class="hidden mt-1.5 p-2 rounded border border-blue-500/35 bg-blue-950/25 space-y-1" id="nist-playbook-box">
+            <!-- Local RAG: Sổ tay ứng phó chuẩn NIST SP 800-61 (đặt ngay đầu để thấy tức thì không cần cuộn) -->
+            <div class="hidden mt-1 p-1.5 rounded border border-blue-500/35 bg-blue-950/25 space-y-0.5" id="nist-playbook-box">
               <div class="flex items-center justify-between gap-1.5 flex-wrap">
-                <span class="text-[9.5px] font-bold text-blue-400 font-mono uppercase">Sổ tay NIST SP 800-61 (Local RAG)</span>
+                <span class="text-[9px] font-bold text-blue-400 font-mono uppercase">Sổ tay NIST SP 800-61 (Local RAG)</span>
                 <span class="text-[8.5px] font-mono px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 badge-pill" id="nist-pb-badge">--</span>
               </div>
-              <p class="text-[10px] font-semibold text-white leading-tight" id="nist-pb-title">--</p>
-              <ul class="text-[9.5px] text-slate-300 space-y-0.5 pl-3 list-disc leading-snug" id="nist-pb-steps"></ul>
+              <p class="text-[9.5px] font-semibold text-white leading-tight truncate" id="nist-pb-title">--</p>
+              <ul class="text-[9px] text-slate-300 space-y-0.5 pl-3 list-disc leading-tight" id="nist-pb-steps"></ul>
             </div>
+
+            <div class="flex flex-wrap gap-1 font-mono text-[9px] pt-0.5" id="response-checks-list"></div>
           </div>
 
           <div class="pt-2 border-t border-soc-border/60 space-y-1 flex-shrink-0">
@@ -563,7 +564,7 @@
       </div>
     </div>
 
-    <div class="p-2 bg-black/90 font-mono text-[10.5px] leading-relaxed h-[88px] overflow-y-auto space-y-1 border-t border-black select-text" id="terminal-output"></div>
+    <div class="p-2 bg-black/90 font-mono text-[10.5px] leading-relaxed h-[78px] overflow-y-auto space-y-1 border-t border-black select-text" id="terminal-output"></div>
 
     <div class="px-3 py-1 bg-soc-card/90 border-t border-soc-border flex items-center justify-between gap-2 text-[10px] text-slate-400 font-mono flex-shrink-0 rounded-b-lg">
       <div class="flex items-center gap-2 flex-1 min-w-[240px]">
@@ -847,16 +848,14 @@
     const checksDiv = document.getElementById('response-checks-list');
     checksDiv.innerHTML = '';
     (data.checks || []).forEach(chk => {
-      const row = document.createElement('div');
-      row.className = `flex items-center gap-1.5 ${chk.ok === false ? 'text-amber-400' : 'text-emerald-400'}`;
-      const ic = document.createElement('span');
-      ic.textContent = chk.ok === false ? '⚠' : '✓';
-      const tx = document.createElement('span');
-      tx.className = 'truncate';
-      tx.title = chk.text;
-      tx.textContent = chk.text;
-      row.append(ic, tx);
-      checksDiv.appendChild(row);
+      const chip = document.createElement('span');
+      const isWarn = chk.ok === false;
+      chip.className = isWarn
+        ? 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-950/40 text-amber-400 max-w-full truncate'
+        : 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-950/40 text-emerald-400 max-w-full truncate';
+      chip.title = chk.text;
+      chip.textContent = `${isWarn ? '⚠' : '✓'} ${chk.text}`;
+      checksDiv.appendChild(chip);
     });
 
     const nistBox = document.getElementById('nist-playbook-box');
@@ -869,12 +868,11 @@
         document.getElementById('nist-pb-badge').textContent = `${pb.id}${latTxt}`;
         document.getElementById('nist-pb-title').textContent = pb.title || pb.nist_reference || '';
         nistStepsUl.innerHTML = '';
-        const stepsToShow = [
-          ...(pb.containment_steps || []).slice(0, 2),
-          ...(pb.eradication_recovery_steps || []).slice(0, 1),
-        ];
+        const stepsToShow = (pb.containment_steps || []).slice(0, 2);
         stepsToShow.forEach(s => {
           const li = document.createElement('li');
+          li.className = 'line-clamp-2';
+          li.title = s;
           li.textContent = s;
           nistStepsUl.appendChild(li);
         });

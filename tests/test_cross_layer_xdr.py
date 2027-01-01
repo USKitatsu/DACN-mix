@@ -410,8 +410,9 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
             },
         ])
 
-        with patch.dict(agent.TOOLS, {"query_nids_shap_flows": _fake_nids, "inspect_network_connections": _fake_net}):
-            run = agent.investigate({"rule": "NIDS:DOS_SYN_Hping", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {"SOC_RUNS_DIR": tmpdir}):
+            with patch.dict(agent.TOOLS, {"query_nids_shap_flows": _fake_nids, "inspect_network_connections": _fake_net}):
+                run = agent.investigate({"rule": "NIDS:DOS_SYN_Hping", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
 
         self.assertEqual(run["tool_calls"], 2)
         self.assertEqual(captured_nids, {"src_ip": "192.168.56.10"})
@@ -444,14 +445,15 @@ class TestCrossLayerSentinelXDR(unittest.TestCase):
             },
         ])
 
-        with patch.dict(
-            agent.TOOLS,
-            {
-                "check_ssh_config": lambda **kw: {"tool": "check_ssh_config", "status": "ok", "data": {}},
-                "query_wazuh_history": lambda **kw: {"tool": "query_wazuh_history", "status": "ok", "data": {}},
-            },
-        ):
-            run = agent.investigate({"rule": "wazuh_rule_5760", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(os.environ, {"SOC_RUNS_DIR": tmpdir}):
+            with patch.dict(
+                agent.TOOLS,
+                {
+                    "check_ssh_config": lambda **kw: {"tool": "check_ssh_config", "status": "ok", "data": {}},
+                    "query_wazuh_history": lambda **kw: {"tool": "query_wazuh_history", "status": "ok", "data": {}},
+                },
+            ):
+                run = agent.investigate({"rule": "wazuh_rule_5760", "src_ip": "192.168.56.10"}, client=client, verbose=False, max_steps=3, min_steps=2)
 
         self.assertEqual(run["tool_calls"], 2)
         self.assertEqual(run["conclusion"]["verdict"], "malicious_activity_likely")
