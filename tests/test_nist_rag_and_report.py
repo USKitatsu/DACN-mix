@@ -224,6 +224,18 @@ class TestNistRagAndReport(unittest.TestCase):
         self.assertIn('/api/export-report', html_txt)
         self.assertIn('data-purpose="light-mode-theme"', html_txt)
 
+    def test_08_no_circular_import_from_telemetry_first(self):
+        import subprocess
+
+        proc = subprocess.run(
+            [sys.executable, "-c", "import telemetry.read_logs, cli, app"],
+            cwd=str(ROOT_DIR),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, f"Circular import detected:\n{proc.stderr}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,11 +7,9 @@ from collections import Counter
 try:
     from telemetry.read_logs import run_fixed_command
     from telemetry.log_parser import parse_log
-    from core.nist_rag import search_nist_playbook
 except ImportError:
     from read_logs import run_fixed_command
     from log_parser import parse_log
-    from nist_rag import search_nist_playbook
 
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 IGNORED_USERS = {"agent_soc"}
@@ -667,6 +665,10 @@ def lookup_nist_playbook(query="", mitre_id=None, top_k=2):
             return _err(tool, "Cần truyền query hoặc mitre_id để tra cứu sổ tay NIST SP 800-61")
 
         eff_k = max(1, min(int(top_k or 2), 2))
+        try:
+            from core.nist_rag import search_nist_playbook
+        except ImportError:
+            from nist_rag import search_nist_playbook
         res = search_nist_playbook(
             query=q,
             mitre_ids=[m_id] if m_id else None,
