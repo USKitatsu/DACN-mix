@@ -223,6 +223,9 @@ class TestNistRagAndReport(unittest.TestCase):
         self.assertIn('id="btn-export-report"', html_txt)
         self.assertIn('/api/export-report', html_txt)
         self.assertIn('data-purpose="light-mode-theme"', html_txt)
+        self.assertIn('id="btn-expand-shap"', html_txt)
+        self.assertIn('id="shap-modal"', html_txt)
+        self.assertIn('.bg-blue-950\\/80', html_txt)
 
     def test_08_no_circular_import_from_telemetry_first(self):
         import subprocess

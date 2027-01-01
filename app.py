@@ -513,7 +513,7 @@ def build_real_cockpit_payload() -> Dict[str, Any]:
             "burst_flow_count": int(na.get("burst_flow_count", 1)),
             "summary_vi": sh.get("summary_vi", ""),
             "note": sh.get("note", "Exact TreeSHAP trên raw margin (không phải % xác suất)."),
-            "top_contributions": (sh.get("top_contributions") or [])[:6],
+            "top_contributions": (sh.get("top_contributions") or [])[:8],
         }
 
     incidents: List[Dict[str, Any]] = []
