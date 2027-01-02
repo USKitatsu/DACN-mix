@@ -663,6 +663,11 @@
   let CURRENT_LOG_LEVEL = 'ALL';
   let AUTO_SCROLL = true;
   let ACTION_BUSY = false;
+  let LAST_RENDERED_ID = null;
+  let LAST_DETAIL_SIG = '';
+  let LAST_QUEUE_SIG = '';
+  let LAST_TERMINAL_SIG = '';
+  let LAST_TOP_LOG_SIG = '';
 
   const toast = document.getElementById('toast-notification');
   const toastTitle = document.getElementById('toast-title');
@@ -742,15 +747,18 @@
     });
 
     document.getElementById('queue-count-badge').textContent = `${filtered.length} bản ghi`;
-    container.innerHTML = '';
 
     if (filtered.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = "text-xs text-slate-400 text-center py-8 px-3 font-mono";
-      empty.textContent = all.length === 0
-        ? "Chưa có sự cố trong runs/. Hãy chạy cli.py replay-xdr hoặc cli.py listen."
-        : "Không tìm thấy sự cố khớp từ khóa lọc.";
-      container.appendChild(empty);
+      if (LAST_QUEUE_SIG !== `${q}|EMPTY|${all.length}`) {
+        container.innerHTML = '';
+        const empty = document.createElement('div');
+        empty.className = "text-xs text-slate-400 text-center py-8 px-3 font-mono";
+        empty.textContent = all.length === 0
+          ? "Chưa có sự cố trong runs/. Hãy chạy cli.py replay-xdr hoặc cli.py listen."
+          : "Không tìm thấy sự cố khớp từ khóa lọc.";
+        container.appendChild(empty);
+        LAST_QUEUE_SIG = `${q}|EMPTY|${all.length}`;
+      }
       return;
     }
 
@@ -758,61 +766,83 @@
       SELECTED_ID = filtered[0].id;
     }
 
-    filtered.forEach(inc => {
-      const isSelected = inc.id === SELECTED_ID;
-      const card = document.createElement('article');
-      card.className = `incident-card cursor-pointer p-2.5 rounded border border-soc-border hover:border-slate-500 transition ${
-        isSelected ? 'selected-incident-border bg-soc-cardHover' : 'bg-soc-surface/50 hover:bg-soc-cardHover'
-      }`;
-      card.setAttribute('data-incident', inc.id);
+    const queueSig = `${q}|${SELECTED_ID}|` + filtered.map(i => `${i.id}:${i.isBlocked}:${i.severity}:${i.toolCalls}:${i.timeShort}:${i.title}`).join(',');
+    if (queueSig !== LAST_QUEUE_SIG) {
+      const prevQueueScroll = container.scrollTop;
+      container.innerHTML = '';
 
-      const topRow = document.createElement('div');
-      topRow.className = "flex items-start justify-between gap-2";
+      filtered.forEach(inc => {
+        const isSelected = inc.id === SELECTED_ID;
+        const card = document.createElement('article');
+        card.className = `incident-card cursor-pointer p-2.5 rounded border border-soc-border hover:border-slate-500 transition ${
+          isSelected ? 'selected-incident-border bg-soc-cardHover' : 'bg-soc-surface/50 hover:bg-soc-cardHover'
+        }`;
+        card.setAttribute('data-incident', inc.id);
 
-      const leftDiv = document.createElement('div');
-      leftDiv.className = "min-w-0";
+        const topRow = document.createElement('div');
+        topRow.className = "flex items-start justify-between gap-2";
 
-      const h3 = document.createElement('h3');
-      h3.className = `text-[13px] font-bold truncate ${isSelected ? 'text-white' : 'text-slate-200'}`;
-      h3.textContent = inc.title;
+        const leftDiv = document.createElement('div');
+        leftDiv.className = "min-w-0";
 
-      const metaP = document.createElement('p');
-      metaP.className = "text-[11px] text-slate-400 mt-0.5 font-mono truncate";
-      const kindTxt = inc.toolCalls > 0 ? `${inc.toolCalls} tools ReAct` : (inc.nidsShap ? 'XGBoost+SHAP' : 'Wazuh Alert');
-      metaP.textContent = `${inc.sourceTag ? inc.sourceTag + ' • ' : ''}${kindTxt}`;
+        const h3 = document.createElement('h3');
+        h3.className = `text-[13px] font-bold truncate ${isSelected ? 'text-white' : 'text-slate-200'}`;
+        h3.textContent = inc.title;
 
-      const subRow = document.createElement('div');
-      subRow.className = "flex items-center gap-1.5 mt-0.5 text-xs font-mono text-slate-400 whitespace-nowrap";
-      const ipSpan = document.createElement('span');
-      ipSpan.className = inc.isBlocked ? "text-emerald-400 font-bold" : "text-rose-400 font-bold";
-      ipSpan.textContent = inc.srcIp + (inc.isBlocked ? " [BLOCKED]" : "");
-      const sep = document.createElement('span');
-      sep.textContent = "•";
-      const timeSpan = document.createElement('span');
-      timeSpan.textContent = inc.timeShort;
-      subRow.append(ipSpan, sep, timeSpan);
+        const metaP = document.createElement('p');
+        metaP.className = "text-[11px] text-slate-400 mt-0.5 font-mono truncate";
+        const kindTxt = inc.toolCalls > 0 ? `${inc.toolCalls} tools ReAct` : (inc.nidsShap ? 'XGBoost+SHAP' : 'Wazuh Alert');
+        metaP.textContent = `${inc.sourceTag ? inc.sourceTag + ' • ' : ''}${kindTxt}`;
 
-      leftDiv.append(h3, metaP, subRow);
+        const subRow = document.createElement('div');
+        subRow.className = "flex items-center gap-1.5 mt-0.5 text-xs font-mono text-slate-400 whitespace-nowrap";
+        const ipSpan = document.createElement('span');
+        ipSpan.className = inc.isBlocked ? "text-emerald-400 font-bold" : "text-rose-400 font-bold";
+        ipSpan.textContent = inc.srcIp + (inc.isBlocked ? " [BLOCKED]" : "");
+        const sep = document.createElement('span');
+        sep.textContent = "•";
+        const timeSpan = document.createElement('span');
+        timeSpan.textContent = inc.timeShort;
+        subRow.append(ipSpan, sep, timeSpan);
 
-      const badge = document.createElement('span');
-      badge.className = `text-[11px] font-bold px-2 py-0.5 rounded border font-mono tracking-wider badge-pill ${inc.severityClass}`;
-      badge.textContent = inc.severity;
+        leftDiv.append(h3, metaP, subRow);
 
-      topRow.append(leftDiv, badge);
-      card.appendChild(topRow);
-      card.addEventListener('click', () => {
-        SELECTED_ID = inc.id;
-        renderIncidentQueue(CURRENT_STATE);
-        renderIncidentDetail(inc);
+        const badge = document.createElement('span');
+        badge.className = `text-[11px] font-bold px-2 py-0.5 rounded border font-mono tracking-wider badge-pill ${inc.severityClass}`;
+        badge.textContent = inc.severity;
+
+        topRow.append(leftDiv, badge);
+        card.appendChild(topRow);
+        card.addEventListener('click', () => {
+          SELECTED_ID = inc.id;
+          renderIncidentQueue(CURRENT_STATE);
+          renderIncidentDetail(inc);
+        });
+        container.appendChild(card);
       });
-      container.appendChild(card);
-    });
+
+      container.scrollTop = prevQueueScroll;
+      LAST_QUEUE_SIG = queueSig;
+    }
 
     const activeInc = filtered.find(i => i.id === SELECTED_ID) || filtered[0];
     if (activeInc) renderIncidentDetail(activeInc);
   }
 
   function renderIncidentDetail(data) {
+    const detailSig = JSON.stringify(data);
+    if (detailSig === LAST_DETAIL_SIG) return;
+    const isNewIncident = (data.id !== LAST_RENDERED_ID);
+
+    const shapPanel = document.getElementById('nids-shap-panel');
+    const shapBars = document.getElementById('shap-bars-container');
+    const timelineOl = document.getElementById('timeline-list');
+    const respScroll = document.getElementById('response-action-scrollable');
+
+    const prevShapScroll = shapBars ? shapBars.scrollTop : 0;
+    const prevTimelineScroll = timelineOl ? timelineOl.scrollTop : 0;
+    const prevRespScroll = respScroll ? respScroll.scrollTop : 0;
+
     document.getElementById('detail-title').textContent = data.title;
     const sevBadge = document.getElementById('detail-severity');
     sevBadge.textContent = data.severity;
@@ -826,8 +856,6 @@
       .replace('Cảnh báo: runs/wazuh_alerts.jsonl', 'Kho sự kiện Wazuh SIEM');
     document.getElementById('detail-source-badge').textContent = data.sourceTag ? `${data.sourceTag} • ${cleanSource}` : cleanSource;
 
-    const shapPanel = document.getElementById('nids-shap-panel');
-    const shapBars = document.getElementById('shap-bars-container');
     if (shapPanel && shapBars) {
       if (data.nidsShap && Array.isArray(data.nidsShap.top_contributions) && data.nidsShap.top_contributions.length > 0) {
         shapPanel.classList.remove('hidden');
@@ -835,7 +863,6 @@
         document.getElementById('shap-label-badge').textContent = `${data.nidsShap.predicted_label} • ${(Number(data.nidsShap.confidence || 0) * 100).toFixed(1)}% (Top ${items.length})`;
         document.getElementById('shap-note-text').textContent = 'Raw margin — không phải % xác suất';
         shapBars.innerHTML = '';
-        shapBars.scrollTop = 0;
         const maxAbs = Math.max(0.001, ...items.map(it => Math.abs(Number(it.shap_value || 0))));
         items.forEach(it => {
           const val = Number(it.shap_value || 0);
@@ -858,6 +885,7 @@
           row.append(lbl, track, num);
           shapBars.appendChild(row);
         });
+        shapBars.scrollTop = isNewIncident ? 0 : prevShapScroll;
       } else {
         shapPanel.classList.add('hidden');
         shapBars.innerHTML = '';
@@ -882,9 +910,7 @@
       ? `Vòng lặp ReAct đa bước (${data.toolCalls} công cụ đã gọi) & Bằng chứng`
       : 'Dòng thời gian sự kiện';
 
-    const timelineOl = document.getElementById('timeline-list');
     timelineOl.innerHTML = '';
-    timelineOl.scrollTop = 0;
     (data.timeline || []).forEach(item => {
       const li = document.createElement('li');
       li.className = 'pl-4 relative';
@@ -899,6 +925,7 @@
       li.append(dot, tm, p);
       timelineOl.appendChild(li);
     });
+    timelineOl.scrollTop = isNewIncident ? 0 : prevTimelineScroll;
 
     const propBadge = document.getElementById('response-proposal-badge');
     propBadge.textContent = data.proposalBadge;
@@ -907,8 +934,6 @@
       : 'text-[11px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded font-mono font-bold badge-pill';
     document.getElementById('response-proposal-text').textContent = data.proposal;
     document.getElementById('response-proposal-text').title = data.proposal || '';
-    const respScroll = document.getElementById('response-action-scrollable');
-    if (respScroll) respScroll.scrollTop = 0;
 
     const checksDiv = document.getElementById('response-checks-list');
     checksDiv.innerHTML = '';
@@ -946,6 +971,7 @@
         nistStepsUl.innerHTML = '';
       }
     }
+    if (respScroll) respScroll.scrollTop = isNewIncident ? 0 : prevRespScroll;
 
     const primaryBtn = document.getElementById('btn-approve-block');
     document.getElementById('btn-primary-text').textContent = data.primaryBtnText;
@@ -954,12 +980,22 @@
       : "w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2 px-3 rounded text-[13px] transition duration-150 flex items-center justify-center gap-1 shadow-md shadow-rose-950/40 cursor-pointer badge-pill";
     document.getElementById('btn-secondary-text').textContent = data.secondaryBtnText;
     document.getElementById('response-disclaimer').textContent = data.disclaimer;
+
+    LAST_RENDERED_ID = data.id;
+    LAST_DETAIL_SIG = detailSig;
   }
 
   function renderTerminalLogs(state) {
     const terminal = document.getElementById('terminal-output');
     const grep = (document.getElementById('terminal-grep-input')?.value || '').trim().toLowerCase();
     const logs = state.terminal_logs || [];
+    const topLogSig = logs.length > 0 ? `${logs[0].time}|${logs[0].level}|${logs[0].agent}|${logs[0].text}` : '';
+    const termSig = `${CURRENT_LOG_LEVEL}|${grep}|${logs.length}|${topLogSig}`;
+    if (termSig === LAST_TERMINAL_SIG) return;
+
+    const prevTermScroll = terminal.scrollTop;
+    const isInitialTerm = LAST_TERMINAL_SIG === '';
+    const hasNewTopLog = LAST_TOP_LOG_SIG !== '' && topLogSig !== LAST_TOP_LOG_SIG;
     terminal.innerHTML = '';
     let visibleCount = 0;
 
@@ -1011,7 +1047,9 @@
       terminal.appendChild(empty);
     }
     document.getElementById('log-counter').textContent = `${visibleCount}`;
-    if (AUTO_SCROLL) terminal.scrollTop = 0;
+    terminal.scrollTop = (AUTO_SCROLL && (hasNewTopLog || isInitialTerm)) ? 0 : prevTermScroll;
+    LAST_TERMINAL_SIG = termSig;
+    LAST_TOP_LOG_SIG = topLogSig;
   }
 
   function renderAll(state) {
@@ -1258,6 +1296,10 @@
   document.getElementById('toggle-autoscroll').addEventListener('click', () => {
     AUTO_SCROLL = !AUTO_SCROLL;
     document.getElementById('autoscroll-status').textContent = AUTO_SCROLL ? 'BẬT' : 'TẮT';
+    if (AUTO_SCROLL) {
+      LAST_TERMINAL_SIG = '';
+      document.getElementById('terminal-output').scrollTop = 0;
+    }
   });
 
   // Initial render + live 3s sync
